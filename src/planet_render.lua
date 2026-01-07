@@ -5,7 +5,7 @@
 planet_render = {
     texture = nil,          -- Main planet texture buffer
     cloud_layer = nil,      -- Scrolling cloud buffer
-    texture_width = 480,    -- Width of planet texture (full screen width)
+    texture_width = 512,    -- Width of planet texture (wider than screen for hemisphere)
     texture_height = 128,   -- Height of planet texture (visible portion)
     cloud_width = 480,
     cloud_height = 48,
@@ -177,45 +177,37 @@ function planet_render_add_details(visuals)
     end
 end
 
--- Generate cloud layer - 2x width for seamless scrolling
+-- Generate cloud layer texture with noise pattern
 function planet_render_generate_clouds(visuals)
     local w = 480 * 2  -- Double width for seamless wrap
-    local h = 106      -- Match visible planet height (PLAY_AREA_BOTTOM - HORIZON_Y)
+    local h = 106      -- Match visible planet height
 
     planet_render.cloud_layer = userdata("u8", w, h)
 
     set_draw_target(planet_render.cloud_layer)
     cls(0)  -- Color 0 = transparent
 
-    local cloud_col = visuals.cloud_color or COL_LIGHT_GRAY
     local seed = visuals.seed + 5000
 
-    -- Generate clouds only where they'll be visible (on planet hemisphere)
+    -- Generate noise-based cloud texture
+    -- White for main cloud, grey for shadow/edges
     for y = 0, h - 1 do
-        -- Calculate hemisphere bounds at this Y
-        local screen_y = HORIZON_Y + y
-        local dy = screen_y - PLANET_CENTER_Y
-        local dist_sq = PLANET_RADIUS * PLANET_RADIUS - dy * dy
+        for x = 0, 479 do
+            local n = fbm(x * 0.03, y * 0.05, seed, 2)
 
-        if dist_sq > 0 then
-            local half_width = sqrt(dist_sq)
-            local left_x = flr(240 - half_width)  -- Relative to center
-            local right_x = flr(240 + half_width)
-
-            for x = left_x, right_x do
-                -- Noise for cloud pattern
-                local n = fbm(x * 0.03, y * 0.05, seed, 2)
-
-                if n > 0.55 then
-                    -- Draw at x and x+480 for seamless wrap
-                    pset(x, y, cloud_col)
-                    pset(x + 480, y, cloud_col)
-                elseif n > 0.5 then
-                    -- Dithered edge
-                    if (x + y) % 2 == 0 then
-                        pset(x, y, cloud_col)
-                        pset(x + 480, y, cloud_col)
-                    end
+            if n > 0.6 then
+                -- Core of cloud - white
+                pset(x, y, COL_WHITE)
+                pset(x + 480, y, COL_WHITE)
+            elseif n > 0.55 then
+                -- Cloud body - light gray
+                pset(x, y, COL_LIGHT_GRAY)
+                pset(x + 480, y, COL_LIGHT_GRAY)
+            elseif n > 0.5 then
+                -- Cloud shadow/edge - darker gray, dithered
+                if (x + y) % 2 == 0 then
+                    pset(x, y, COL_DARK_GRAY)
+                    pset(x + 480, y, COL_DARK_GRAY)
                 end
             end
         end
@@ -237,6 +229,7 @@ function planet_render_draw()
     -- Draw from horizon down to play area bottom
     local start_y = HORIZON_Y
     local end_y = min(PLAY_AREA_BOTTOM - 1, PLANET_CENTER_Y)
+    local visible_height = max(1, end_y - start_y)
 
     -- Draw horizontal lines from the texture, clipped to hemisphere
     for screen_y = start_y, end_y do
@@ -247,30 +240,21 @@ function planet_render_draw()
         if dist_sq > 0 then
             local half_width = sqrt(dist_sq)
             local left_edge = PLANET_CENTER_X - half_width
-            local right_edge = PLANET_CENTER_X + half_width
+            local draw_width = flr(half_width * 2)
 
-            -- Map screen Y to texture Y
-            -- screen_y goes from HORIZON_Y to end_y
-            -- texture y goes from 0 to texture_height-1
-            local tex_y = flr((screen_y - start_y) / (end_y - start_y) * (planet_render.texture_height - 1))
+            -- Map screen Y to texture Y (0 to texture_height-1)
+            local tex_y = flr((screen_y - start_y) / visible_height * (planet_render.texture_height - 1))
 
-            -- Map screen position to texture position
-            local scale = planet_render.texture_width / (PLANET_RADIUS * 2)
+            -- Source X: center the texture horizontally, take the portion matching screen width
+            local tex_center = planet_render.texture_width / 2
+            local src_x = flr(tex_center - half_width)
+            src_x = max(0, src_x)
 
-            -- Calculate source x range
-            local src_center = planet_render.texture_width / 2
-            local src_half = half_width * scale
-            local src_left = max(0, src_center - src_half)
-            local src_right = min(planet_render.texture_width, src_center + src_half)
-            local src_width = src_right - src_left
-
-            if src_width > 0 then
-                -- Blit this scanline
-                blit(planet_render.texture, get_draw_target(),
-                     src_left, tex_y,                -- source x, y
-                     left_edge, screen_y,            -- dest x, y
-                     src_width, 1)                   -- width, height
-            end
+            -- Blit this scanline
+            blit(planet_render.texture, get_draw_target(),
+                 src_x, tex_y,              -- source x, y
+                 left_edge, screen_y,       -- dest x, y
+                 draw_width, 1)             -- width, height
         end
     end
 
@@ -282,20 +266,38 @@ function planet_render_draw()
     return true
 end
 
--- Draw scrolling cloud layer - simple blit, clouds already shaped to hemisphere
+-- Draw scrolling cloud layer with transparency using sspr()
 function planet_render_draw_clouds(visuals)
     if not planet_render.cloud_layer then return end
 
     local cloud_speed = visuals.cloud_speed or 0.3
     local scroll = flr(game.tick * cloud_speed) % 480
+    local cloud_h = 106
 
-    -- Cloud texture is 960x106 (2x480 for seamless scroll, 106 = visible height)
-    -- Clouds are pre-shaped to hemisphere during generation
-    -- Just blit with scroll offset - color 0 is transparent by default in Picotron
-    blit(planet_render.cloud_layer, get_draw_target(),
-         scroll, 0,      -- source x (scrolling), y
-         0, HORIZON_Y,   -- dest x, y
-         480, 106)       -- width, height
+    -- Planet visible area
+    local start_y = HORIZON_Y
+    local end_y = min(PLAY_AREA_BOTTOM - 1, PLANET_CENTER_Y)
+    local visible_height = max(1, end_y - start_y)
+
+    -- Draw cloud scanlines clipped to hemisphere using sspr for transparency
+    -- sspr() respects palt() so color 0 will be transparent by default
+    for screen_y = start_y, end_y do
+        local dy = screen_y - PLANET_CENTER_Y
+        local dist_sq = PLANET_RADIUS * PLANET_RADIUS - dy * dy
+
+        if dist_sq > 0 then
+            local half_width = sqrt(dist_sq)
+            local left_edge = flr(PLANET_CENTER_X - half_width)
+            local draw_width = flr(half_width * 2)
+
+            -- Map screen Y to cloud texture Y
+            local tex_y = flr((screen_y - start_y) / visible_height * (cloud_h - 1))
+
+            -- Use sspr to draw this scanline with transparency
+            -- sspr(src, sx, sy, sw, sh, dx, dy, [dw, dh])
+            sspr(planet_render.cloud_layer, scroll, tex_y, draw_width, 1, left_edge, screen_y)
+        end
+    end
 end
 
 -- Regenerate texture when switching planets

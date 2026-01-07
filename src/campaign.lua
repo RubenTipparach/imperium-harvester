@@ -11,6 +11,23 @@ campaign = {
     total_spice_lifetime = 0,  -- Track total ever mined
     persistent_credits = 0,    -- Credits that carry between planets (for shop)
 
+    -- Persistent research (continues on starmap)
+    research = {
+        researching = nil,      -- Current tech ID
+        progress = 0,           -- Progress toward completion
+        queue = {},             -- Research queue
+        packs = 0,              -- Research packs (boost speed)
+        unlocked = {},          -- Permanently unlocked techs
+    },
+
+    -- Passive income from conquered planets (accumulated on starmap)
+    passive = {
+        spice = 0,              -- Accumulated spice
+        credits = 0,            -- Accumulated credits
+        research_points = 0,    -- Accumulated research points
+        last_update = 0,        -- Tick of last passive update
+    },
+
     -- Persistent upgrades (bought with prestige points)
     upgrades = {
         -- Research retention
@@ -304,6 +321,12 @@ function campaign_start_planet(planet_id)
     -- Apply retained research
     campaign_apply_retained_research()
 
+    -- Apply persistent research (from starmap progression)
+    campaign_apply_persistent_research()
+
+    -- Sync current starmap research to in-game techtree
+    campaign_sync_research_to_game()
+
     -- Switch game state to playing
     game.state = "playing"
 
@@ -470,6 +493,66 @@ function campaign_apply_retained_research()
     end
 end
 
+-- Apply persistent research unlocked on starmap
+function campaign_apply_persistent_research()
+    local research = campaign.research
+    if not research or not research.unlocked then return end
+
+    -- Apply all persistently unlocked techs
+    for tech_id, unlocked in pairs(research.unlocked) do
+        if unlocked and TECHS[tech_id] then
+            if not techtree.unlocked[tech_id] then
+                techtree.unlocked[tech_id] = true
+                local tech = TECHS[tech_id]
+                if tech.effect then
+                    tech.effect()
+                end
+            end
+        end
+    end
+end
+
+-- Sync starmap research state to in-game techtree
+function campaign_sync_research_to_game()
+    local research = campaign.research
+
+    -- If researching something on starmap, continue it in-game
+    if research.researching then
+        techtree.researching = research.researching
+        techtree.research_progress = research.progress
+    end
+
+    -- Copy queue
+    techtree.queue = {}
+    for _, tech_id in ipairs(research.queue) do
+        add(techtree.queue, tech_id)
+    end
+end
+
+-- Sync in-game research back to starmap (called on victory/exit)
+function campaign_sync_research_from_game()
+    local research = campaign.research
+
+    -- Copy current research state
+    research.researching = techtree.researching
+    research.progress = techtree.research_progress
+
+    -- Copy queue
+    research.queue = {}
+    for _, tech_id in ipairs(techtree.queue) do
+        add(research.queue, tech_id)
+    end
+
+    -- Copy all unlocked techs to persistent unlocks
+    for tech_id, unlocked in pairs(techtree.unlocked) do
+        if unlocked then
+            research.unlocked[tech_id] = true
+        end
+    end
+
+    campaign_save()
+end
+
 function campaign_update()
     if campaign.state ~= "playing" then return end
 
@@ -534,7 +617,10 @@ function campaign_planet_victory()
     notifications_spawn_alert("+" .. points .. " Prestige Points", COL_YELLOW)
     notifications_spawn_alert("+$" .. format_number(credit_bonus) .. " Credits", COL_GREEN)
 
-    -- Save progress
+    -- Sync research back to starmap
+    campaign_sync_research_from_game()
+
+    -- Save progress (already called by sync function, but ensure it's saved)
     campaign_save()
 end
 
@@ -543,6 +629,9 @@ function campaign_planet_defeat()
     game.state = "defeat"  -- Set game state too
     notifications_spawn_alert("DEFEAT!", COL_RED)
     -- Don't lose prestige points, just have to retry
+
+    -- Still sync research (preserve progress even on defeat)
+    campaign_sync_research_from_game()
 end
 
 -- Campaign Shop - Buy items with persistent credits
@@ -631,7 +720,10 @@ function campaign_save()
         upgrades = campaign.upgrades,
         persistent_credits = campaign.persistent_credits,
         shop_items = campaign.shop_items,
-        unlocked_techs = campaign.unlocked_techs
+        unlocked_techs = campaign.unlocked_techs,
+        -- Persistent research
+        research = campaign.research,
+        passive = campaign.passive
     }
 
     store("/appdata/dune/campaign.pod", data)
@@ -647,10 +739,222 @@ function campaign_load()
         campaign.persistent_credits = data.persistent_credits or 0
         campaign.shop_items = data.shop_items or campaign.shop_items
         campaign.unlocked_techs = data.unlocked_techs or {}
+        -- Persistent research
+        campaign.research = data.research or campaign.research
+        campaign.passive = data.passive or campaign.passive
     end
 end
 
 -- Get current planet definition
 function campaign_get_current_planet()
     return PLANET_TYPES[campaign.current_planet]
+end
+
+-- ==========================================
+-- STARMAP UPDATE - Research & Passive Income
+-- ==========================================
+
+-- Planet passive income rates (per minute on starmap)
+PLANET_PASSIVE_RATES = {
+    [1] = {spice = 5, credits = 50, research = 1},    -- Arrakis Prime
+    [2] = {spice = 3, credits = 80, research = 2},    -- Caladan Minor
+    [3] = {spice = 4, credits = 60, research = 1},    -- Giedi Prime
+    [4] = {spice = 6, credits = 40, research = 2},    -- Kaitain
+    [5] = {spice = 2, credits = 100, research = 3},   -- Ix Orbital (tech world)
+    [6] = {spice = 5, credits = 70, research = 2},    -- Tleilax
+    [7] = {spice = 8, credits = 50, research = 1},    -- Salusa Secundus
+    [8] = {spice = 4, credits = 120, research = 2},   -- Richese
+    [9] = {spice = 6, credits = 80, research = 3},    -- Wallach IX
+    [10] = {spice = 10, credits = 200, research = 5}, -- Corrino (capital)
+}
+
+-- Update function for starmap (called when game.state == "campaign")
+function campaign_starmap_update()
+    -- Update passive income every 60 ticks (1 second)
+    if game.tick % 60 == 0 then
+        campaign_update_passive_income()
+    end
+
+    -- Update persistent research every tick
+    campaign_update_persistent_research()
+end
+
+-- Calculate passive income from all conquered planets
+function campaign_update_passive_income()
+    local conquered_count = 0
+    for planet_id, conquered in pairs(campaign.planets_conquered) do
+        if conquered then
+            conquered_count += 1
+            local rates = PLANET_PASSIVE_RATES[planet_id]
+            if rates then
+                -- Income per second (rates are per minute, so divide by 60)
+                campaign.passive.spice += rates.spice / 60
+                campaign.passive.credits += rates.credits / 60
+                campaign.passive.research_points += rates.research / 60
+            end
+        end
+    end
+    campaign.passive.last_update = game.tick
+end
+
+-- Research continues on starmap (slower than in-game)
+function campaign_update_persistent_research()
+    local research = campaign.research
+    if not research.researching then
+        -- Check queue for next research
+        if #research.queue > 0 then
+            research.researching = research.queue[1]
+            del(research.queue, research.queue[1])
+            research.progress = 0
+        end
+        return
+    end
+
+    -- Get tech info
+    local tech = TECHS and TECHS[research.researching]
+    if not tech then
+        research.researching = nil
+        return
+    end
+
+    -- Base starmap research speed: 10% of normal
+    local base_speed = 0.1
+
+    -- Research packs boost speed (+20% per pack, consumed over time)
+    local pack_bonus = 0
+    if research.packs > 0 then
+        pack_bonus = 0.2
+        -- Consume packs slowly (1 pack per 10 minutes of research)
+        if game.tick % 36000 == 0 then
+            research.packs = max(0, research.packs - 1)
+        end
+    end
+
+    -- Accumulated research points boost speed
+    local research_point_bonus = campaign.passive.research_points * 0.01
+
+    -- Total speed
+    local speed = base_speed + pack_bonus + research_point_bonus
+
+    -- Progress research
+    research.progress += speed
+
+    -- Check completion
+    if research.progress >= tech.time then
+        -- Research complete!
+        research.unlocked[research.researching] = true
+        campaign.unlocked_techs[research.researching] = true
+
+        notifications_spawn_alert(tech.name .. " researched!", COL_GREEN)
+
+        research.researching = nil
+        research.progress = 0
+
+        -- Start next from queue
+        if #research.queue > 0 then
+            research.researching = research.queue[1]
+            del(research.queue, research.queue[1])
+        end
+
+        campaign_save()
+    end
+end
+
+-- Get research progress percentage
+function campaign_get_research_progress()
+    local research = campaign.research
+    if not research.researching then return 0 end
+
+    local tech = TECHS and TECHS[research.researching]
+    if not tech then return 0 end
+
+    return research.progress / tech.time
+end
+
+-- Collect passive resources (convert to usable form)
+function campaign_collect_passive()
+    local spice = flr(campaign.passive.spice)
+    local credits = flr(campaign.passive.credits)
+
+    campaign.passive.spice -= spice
+    campaign.passive.credits -= credits
+
+    campaign.persistent_credits += credits
+
+    notifications_spawn_alert("Collected: " .. spice .. " spice, $" .. credits, COL_GREEN)
+    campaign_save()
+
+    return spice, credits
+end
+
+-- Convert research points to prestige (10 research = 1 prestige)
+function campaign_convert_research_to_prestige()
+    local research_pts = flr(campaign.passive.research_points)
+    if research_pts < 10 then
+        notifications_spawn_alert("Need 10+ research points", COL_RED)
+        return false
+    end
+
+    local prestige_earned = flr(research_pts / 10)
+    campaign.passive.research_points -= prestige_earned * 10
+    campaign.prestige_points += prestige_earned
+
+    notifications_spawn_alert("+" .. prestige_earned .. " Prestige!", COL_YELLOW)
+    campaign_save()
+    return true
+end
+
+-- Buy research packs with persistent credits
+function campaign_buy_research_pack()
+    local cost = 500
+    if campaign.persistent_credits < cost then
+        notifications_spawn_alert("Need $" .. cost, COL_RED)
+        return false
+    end
+
+    campaign.persistent_credits -= cost
+    campaign.research.packs += 1
+
+    notifications_spawn_alert("Research Pack purchased!", COL_GREEN)
+    campaign_save()
+    return true
+end
+
+-- Queue research from starmap
+function campaign_queue_research(tech_id)
+    local tech = TECHS and TECHS[tech_id]
+    if not tech then return false end
+
+    -- Check if already researched
+    if campaign.research.unlocked[tech_id] then
+        notifications_spawn_alert("Already researched!", COL_YELLOW)
+        return false
+    end
+
+    -- Check if already in queue
+    for _, queued in ipairs(campaign.research.queue) do
+        if queued == tech_id then
+            notifications_spawn_alert("Already in queue!", COL_YELLOW)
+            return false
+        end
+    end
+
+    -- Check if currently researching
+    if campaign.research.researching == tech_id then
+        notifications_spawn_alert("Already researching!", COL_YELLOW)
+        return false
+    end
+
+    -- Add to queue (or start if nothing researching)
+    if not campaign.research.researching then
+        campaign.research.researching = tech_id
+        campaign.research.progress = 0
+        notifications_spawn_alert("Researching: " .. tech.name, COL_BLUE)
+    else
+        add(campaign.research.queue, tech_id)
+        notifications_spawn_alert("Queued: " .. tech.name, COL_BLUE)
+    end
+
+    campaign_save()
+    return true
 end

@@ -14,10 +14,14 @@ enemies = {
     -- Aerial threats
     missiles = {},
     rebel_fighters = {},
-    enemy_bombers = {},  -- NEW: Enemy bombers that target anti-air
+    enemy_bombers = {},  -- Enemy bombers that target anti-air
     missile_timer = 0,
     fighter_timer = 0,
     bomber_timer = 0,
+
+    -- Capital ships - the source of missiles
+    capital_ship = nil,
+    capital_ship_cooldown = 0,
 
     -- Threat tracking
     threat_level = 0  -- Increases with waves and kills
@@ -67,6 +71,9 @@ function enemies_init()
     enemies.bomber_timer = 1800  -- 30 seconds before first enemy bomber check
     enemies.threat_level = 0
     enemies.total_kills = 0  -- Track total enemies killed for victory conditions
+    -- Capital ship system
+    enemies.capital_ship = nil
+    enemies.capital_ship_cooldown = 1800  -- 30 seconds before first capital ship
 end
 
 function enemies_update()
@@ -78,13 +85,13 @@ function enemies_update()
         enemies_update_one(e)
     end
 
+    -- Update capital ships (source of missiles)
+    enemies_update_capital_ship()
+
     -- Update aerial threats
     enemies_update_missiles()
     enemies_update_rebel_fighters()
     enemies_update_enemy_bombers()
-
-    -- Spawn aerial threats based on wave
-    enemies_spawn_aerial_threats()
 
     -- Update threat level (increases with waves)
     enemies.threat_level = enemies.wave * 10 + #enemies.list
@@ -168,29 +175,47 @@ function enemies_spawn(enemy_type, health_multiplier)
 
     local template = ENEMY_TYPES[enemy_type]
 
-    -- Spawn at random edge of planet (within visible range)
-    local side = rnd(1) < 0.5 and ANGLE_MIN or ANGLE_MAX
-    local angle = side
+    -- Spawn at random edge of planet surface (screen coordinates)
+    -- Use smaller offset from center to ensure on-surface spawn
+    local side = rnd(1) < 0.5 and -1 or 1
+    local spawn_x = PLANET_CENTER_X + side * (PLANET_RADIUS * 0.6)
+    local spawn_y = HORIZON_Y + 30 + rnd(50)
+
+    -- Keep trying to find valid spawn point
+    for attempt = 1, 5 do
+        if planet_is_on_surface(spawn_x, spawn_y) then
+            break
+        end
+        -- Try closer to center
+        spawn_x = PLANET_CENTER_X + side * (PLANET_RADIUS * (0.5 - attempt * 0.1))
+        spawn_y = HORIZON_Y + 40 + rnd(40)
+    end
+
+    -- Final fallback - spawn at center area
+    if not planet_is_on_surface(spawn_x, spawn_y) then
+        spawn_x = PLANET_CENTER_X + side * 50
+        spawn_y = HORIZON_Y + 50
+    end
 
     local e = {
         id = enemies.next_id,
         type = enemy_type,
-        angle = angle,
-        x = 0,
-        y = 0,
+        x = spawn_x,
+        y = spawn_y,
+        vx = 0,
+        vy = 0,
         target = nil,
-        target_angle = 0.5,
         health = template.health * health_multiplier,
         max_health = template.health * health_multiplier,
         damage = template.damage,
-        speed = template.speed,
+        speed = template.speed * 1500,  -- Convert to pixels per frame (was angle speed)
         attack_speed = template.attack_speed,
         attack_timer = 0,
         bounty = template.bounty,
         color = template.color,
-        state = "roaming"  -- "roaming", "attacking", "fleeing"
+        state = "roaming",  -- "roaming", "attacking", "fleeing"
+        facing = side
     }
-    e.x, e.y = planet_angle_to_screen(e.angle, 8)
 
     add(enemies.list, e)
     enemies.next_id += 1
@@ -198,22 +223,35 @@ end
 
 function enemies_update_one(e)
     if e.state == "roaming" then
-        -- Look for harvester to attack
-        local target = harvesters_find_nearest(e.angle, 0.3)
+        -- Look for harvester to attack (using screen coordinates)
+        local target = harvesters_find_nearest(e.x, e.y, 150)
         if target then
             e.target = target
             e.state = "attacking"
         else
             -- Move toward center (where base/harvesters are)
-            local diff = 0.5 - e.angle
-            if abs(diff) > 0.1 then
-                local dir = diff > 0 and 1 or -1
-                e.angle += dir * e.speed * 0.5
+            local dx = PLANET_CENTER_X - e.x
+            local dy = (HORIZON_Y + 40) - e.y
+            local dist = sqrt(dx * dx + dy * dy)
+
+            if dist > 50 then
+                -- Move toward center
+                e.vx = (dx / dist) * e.speed * 0.5
+                e.vy = (dy / dist) * e.speed * 0.5
             else
                 -- Wander randomly
-                e.angle += (rnd(1) - 0.5) * e.speed
+                e.vx = (rnd(1) - 0.5) * e.speed
+                e.vy = (rnd(1) - 0.5) * e.speed * 0.5
             end
-            e.angle = mid(ANGLE_MIN, e.angle, ANGLE_MAX)
+
+            -- Apply movement
+            local new_x = e.x + e.vx
+            local new_y = e.y + e.vy
+
+            if planet_is_on_surface(new_x, new_y) then
+                e.x = new_x
+                e.y = new_y
+            end
         end
 
     elseif e.state == "attacking" then
@@ -224,12 +262,23 @@ function enemies_update_one(e)
             return
         end
 
-        -- Move toward target
-        local diff = e.target.angle - e.angle
-        if abs(diff) > 0.02 then
-            local dir = diff > 0 and 1 or -1
-            e.angle += dir * e.speed
-            e.angle = mid(ANGLE_MIN, e.angle, ANGLE_MAX)
+        -- Move toward target using screen coordinates
+        local dx = e.target.x - e.x
+        local dy = e.target.y - e.y
+        local dist = sqrt(dx * dx + dy * dy)
+
+        if dist > 15 then
+            -- Move toward target
+            e.vx = (dx / dist) * e.speed
+            e.vy = (dy / dist) * e.speed
+
+            local new_x = e.x + e.vx
+            local new_y = e.y + e.vy
+
+            if planet_is_on_surface(new_x, new_y) then
+                e.x = new_x
+                e.y = new_y
+            end
         else
             -- In range - attack!
             e.attack_timer -= 1
@@ -240,19 +289,30 @@ function enemies_update_one(e)
         end
 
     elseif e.state == "fleeing" then
-        -- Run away from military
-        local flee_dir = e.angle < 0.5 and -1 or 1
-        e.angle += flee_dir * e.speed * 2
-        e.angle = mid(ANGLE_MIN, e.angle, ANGLE_MAX)
+        -- Run away from center
+        local flee_dir = e.x < PLANET_CENTER_X and -1 or 1
+        e.vx = flee_dir * e.speed * 2
+        e.vy = (rnd(1) - 0.5) * e.speed
 
-        -- Stop fleeing at edge
-        if e.angle <= ANGLE_MIN or e.angle >= ANGLE_MAX then
+        local new_x = e.x + e.vx
+        local new_y = e.y + e.vy
+
+        if planet_is_on_surface(new_x, new_y) then
+            e.x = new_x
+            e.y = new_y
+        else
+            -- At edge, stop fleeing
             e.state = "roaming"
         end
     end
 
-    -- Update screen position
-    e.x, e.y = planet_angle_to_screen(e.angle, 8)
+    -- Keep within play area
+    e.y = min(e.y, PLAY_AREA_BOTTOM - 10)
+
+    -- Update facing direction
+    if e.vx and abs(e.vx) > 0.1 then
+        e.facing = e.vx > 0 and 1 or -1
+    end
 end
 
 function enemies_draw()
@@ -260,10 +320,93 @@ function enemies_draw()
         enemies_draw_one(e)
     end
 
+    -- Draw capital ships
+    enemies_draw_capital_ship()
+
     -- Draw aerial threats
     enemies_draw_missiles()
     enemies_draw_rebel_fighters()
     enemies_draw_enemy_bombers()
+end
+
+function enemies_draw_capital_ship()
+    local ship = enemies.capital_ship
+    if not ship or not ship.active then return end
+
+    local ship_type = CAPITAL_SHIP_TYPES[ship.type]
+    local x, y = ship.x, ship.y
+    local size = ship_type.size
+    local col = ship_type.color
+
+    -- Ship body (elongated shape)
+    if ship.type == "frigate" then
+        -- Small angular frigate
+        rectfill(x - size, y - 6, x + size, y + 6, col)
+        -- Bridge
+        rectfill(x - 5, y - 10, x + 5, y - 6, COL_DARK_GRAY)
+        -- Engines
+        rectfill(x - size - 5, y - 4, x - size, y + 4, COL_ORANGE)
+        -- Weapon pods
+        rectfill(x + size - 5, y - 8, x + size, y - 4, COL_LIGHT_GRAY)
+        rectfill(x + size - 5, y + 4, x + size, y + 8, COL_LIGHT_GRAY)
+
+    elseif ship.type == "destroyer" then
+        -- Larger destroyer with more weapons
+        rectfill(x - size, y - 8, x + size, y + 8, col)
+        -- Bridge tower
+        rectfill(x - 8, y - 14, x + 8, y - 8, COL_DARK_GRAY)
+        pset(x, y - 16, COL_RED)  -- Antenna
+        -- Engines (dual)
+        rectfill(x - size - 6, y - 6, x - size, y - 2, COL_ORANGE)
+        rectfill(x - size - 6, y + 2, x - size, y + 6, COL_ORANGE)
+        -- Heavy weapons
+        rectfill(x + size - 8, y - 12, x + size, y - 6, COL_LIGHT_GRAY)
+        rectfill(x + size - 8, y + 6, x + size, y + 12, COL_LIGHT_GRAY)
+        line(x + size, y - 9, x + size + 6, y - 9, COL_YELLOW)
+        line(x + size, y + 9, x + size + 6, y + 9, COL_YELLOW)
+
+    elseif ship.type == "carrier" then
+        -- Massive carrier
+        rectfill(x - size, y - 12, x + size, y + 12, col)
+        -- Flight deck (top)
+        rectfill(x - size + 10, y - 16, x + size - 10, y - 12, COL_DARK_GRAY)
+        -- Bridge
+        rectfill(x + size - 15, y - 20, x + size - 5, y - 12, COL_LIGHT_GRAY)
+        -- Hangar bays (glowing)
+        local glow = game.tick % 30 < 15 and COL_YELLOW or COL_ORANGE
+        rectfill(x - 15, y - 5, x - 5, y + 5, glow)
+        rectfill(x + 5, y - 5, x + 15, y + 5, glow)
+        -- Engines (quad)
+        for i = -1, 1, 2 do
+            rectfill(x - size - 8, y + i * 6 - 3, x - size, y + i * 6 + 3, COL_ORANGE)
+        end
+    end
+
+    -- Health bar
+    local fill = ship.health / ship.max_health
+    local bar_w = size * 1.5
+    local bar_x = x - bar_w / 2
+    local bar_y = y - size / 2 - 8
+
+    rectfill(bar_x, bar_y, bar_x + bar_w, bar_y + 4, COL_BLACK)
+    local health_col = fill > 0.5 and COL_GREEN or (fill > 0.25 and COL_YELLOW or COL_RED)
+    rectfill(bar_x, bar_y, bar_x + bar_w * fill, bar_y + 4, health_col)
+    rect(bar_x, bar_y, bar_x + bar_w, bar_y + 4, COL_DARK_GRAY)
+
+    -- Ship name
+    local name = ship_type.name
+    local tw = print(name, 0, -100)
+    print(name, x - tw / 2, bar_y - 10, COL_WHITE)
+
+    -- State indicator
+    if ship.state == "attacking" then
+        -- Flashing warning
+        if game.tick % 20 < 10 then
+            print("FIRING!", x - 15, y + size / 2 + 5, COL_RED)
+        end
+    elseif ship.state == "retreating" then
+        print("RETREATING", x - 22, y + size / 2 + 5, COL_GREEN)
+    end
 end
 
 function enemies_draw_one(e)
@@ -338,12 +481,15 @@ function enemies_kill(e)
     del(enemies.list, e)
 end
 
-function enemies_find_nearest(angle, max_dist)
+-- Find nearest enemy using screen coordinates
+function enemies_find_nearest_xy(x, y, max_dist)
     local nearest = nil
     local nearest_dist = max_dist or 999
 
     for e in all(enemies.list) do
-        local dist = abs(e.angle - angle)
+        local dx = e.x - x
+        local dy = e.y - y
+        local dist = sqrt(dx * dx + dy * dy)
         if dist < nearest_dist then
             nearest_dist = dist
             nearest = e
@@ -353,69 +499,297 @@ function enemies_find_nearest(angle, max_dist)
     return nearest
 end
 
+-- Legacy function for compatibility (converts to screen coords internally)
+function enemies_find_nearest(angle, max_dist)
+    -- Convert angle-based search to screen coordinate search
+    local x, y = planet_angle_to_screen(angle, 20)
+    local pixel_dist = (max_dist or 0.25) * 400  -- Rough conversion
+    return enemies_find_nearest_xy(x, y, pixel_dist)
+end
+
 function enemies_find_cluster()
     -- Find the position with most enemies nearby (for space laser)
+    -- Now uses screen coordinates
     if #enemies.list == 0 then return nil end
 
-    local best_angle = 0
+    local best_x, best_y = 0, 0
     local best_count = 0
 
     for e in all(enemies.list) do
         local count = 0
         for other in all(enemies.list) do
-            if abs(e.angle - other.angle) < 0.1 then
+            local dx = e.x - other.x
+            local dy = e.y - other.y
+            local dist = sqrt(dx * dx + dy * dy)
+            if dist < 50 then  -- Within 50 pixels
                 count += 1
             end
         end
         if count > best_count then
             best_count = count
-            best_angle = e.angle
+            best_x = e.x
+            best_y = e.y
         end
     end
 
-    return best_angle, best_count
+    -- Return angle for backwards compatibility with orbital weapons
+    -- Convert screen position back to angle
+    local angle = planet_screen_to_angle(best_x, best_y) or 0.5
+    return angle, best_count
+end
+
+-- ==========================================
+-- CAPITAL SHIPS - Source of missiles
+-- ==========================================
+
+-- Capital ship types with increasing danger
+CAPITAL_SHIP_TYPES = {
+    frigate = {
+        name = "Enemy Frigate",
+        health = 100,
+        missiles_per_volley = 1,
+        volley_cooldown = 180,  -- 3 seconds between missiles
+        max_volleys = 3,
+        retreat_health = 0.3,   -- Retreats at 30% health
+        color = COL_RUST,
+        size = 20,
+        escort_fighters = 0
+    },
+    destroyer = {
+        name = "Enemy Destroyer",
+        health = 200,
+        missiles_per_volley = 2,
+        volley_cooldown = 150,
+        max_volleys = 4,
+        retreat_health = 0.25,
+        color = COL_CRIMSON,
+        size = 28,
+        escort_fighters = 1
+    },
+    carrier = {
+        name = "Enemy Carrier",
+        health = 350,
+        missiles_per_volley = 3,
+        volley_cooldown = 120,
+        max_volleys = 5,
+        retreat_health = 0.2,
+        color = COL_DARK_PURPLE,
+        size = 40,
+        escort_fighters = 3  -- Comes with strikecraft!
+    }
+}
+
+function enemies_update_capital_ship()
+    -- Only after wave 3
+    if enemies.wave < 3 then return end
+
+    -- No active capital ship - check cooldown for spawning new one
+    if not enemies.capital_ship or not enemies.capital_ship.active then
+        enemies.capital_ship_cooldown -= 1
+        if enemies.capital_ship_cooldown <= 0 then
+            enemies_spawn_capital_ship()
+        end
+        return
+    end
+
+    local ship = enemies.capital_ship
+
+    -- Update position (slow drift)
+    if ship.state == "entering" then
+        -- Fly in from the side
+        local target_x = SW / 2 + (rnd(1) - 0.5) * 100
+        local dx = target_x - ship.x
+        if abs(dx) > 5 then
+            ship.x += dx * 0.02
+        else
+            ship.state = "attacking"
+            ship.volley_timer = 60  -- Short delay before first volley
+        end
+
+    elseif ship.state == "attacking" then
+        -- Fire missile volleys
+        ship.volley_timer -= 1
+        if ship.volley_timer <= 0 then
+            -- Fire a volley
+            local ship_type = CAPITAL_SHIP_TYPES[ship.type]
+            for i = 1, ship_type.missiles_per_volley do
+                enemies_spawn_missile_from_ship(ship)
+            end
+            ship.volleys_fired += 1
+            ship.volley_timer = ship_type.volley_cooldown
+
+            -- Check if should retreat (out of volleys or damaged)
+            local health_pct = ship.health / ship.max_health
+            if ship.volleys_fired >= ship_type.max_volleys or health_pct < ship_type.retreat_health then
+                ship.state = "retreating"
+                notifications_spawn_alert(ship_type.name .. " retreating!", COL_GREEN)
+            end
+        end
+
+        -- Gentle bobbing motion
+        ship.y = ship.base_y + sin(game.tick * 0.02) * 5
+
+    elseif ship.state == "retreating" then
+        -- Fly off screen
+        local exit_x = ship.spawn_side < 0 and -60 or SW + 60
+        local dx = exit_x - ship.x
+        ship.x += dx * 0.03
+
+        if abs(ship.x - exit_x) < 10 then
+            -- Gone - start cooldown for next ship
+            ship.active = false
+            enemies.capital_ship_cooldown = max(900, 1800 - enemies.wave * 60)  -- 15-30 seconds
+        end
+    end
+
+    -- Check if destroyed
+    if ship.health <= 0 then
+        enemies_capital_ship_destroyed(ship)
+    end
+end
+
+function enemies_spawn_capital_ship()
+    -- Choose ship type based on wave
+    local ship_type_id = "frigate"
+    if enemies.wave >= 8 then
+        ship_type_id = rnd(1) < 0.5 and "carrier" or "destroyer"
+    elseif enemies.wave >= 5 then
+        ship_type_id = rnd(1) < 0.6 and "destroyer" or "frigate"
+    end
+
+    local ship_type = CAPITAL_SHIP_TYPES[ship_type_id]
+    local spawn_side = rnd(1) < 0.5 and -1 or 1
+
+    enemies.capital_ship = {
+        active = true,
+        type = ship_type_id,
+        x = spawn_side < 0 and -40 or SW + 40,
+        y = 50 + rnd(30),
+        base_y = 50 + rnd(30),
+        spawn_side = spawn_side,
+        health = ship_type.health,
+        max_health = ship_type.health,
+        state = "entering",  -- "entering", "attacking", "retreating"
+        volley_timer = 0,
+        volleys_fired = 0,
+        clickable = true  -- Can click to attack
+    }
+
+    notifications_spawn_alert(ship_type.name .. " approaching!", COL_RED)
+
+    -- Spawn escort fighters for carriers
+    if ship_type.escort_fighters > 0 then
+        for i = 1, ship_type.escort_fighters do
+            enemies_spawn_rebel_fighter()
+        end
+    end
+end
+
+function enemies_spawn_missile_from_ship(ship)
+    -- Target: base or a harvester
+    local target_type = "base"
+    local target_x, target_y = PLANET_CENTER_X, HORIZON_Y + 40
+
+    if #harvesters.list > 0 and rnd(1) < 0.6 then
+        local h = harvesters.list[flr(rnd(#harvesters.list)) + 1]
+        target_x = h.x
+        target_y = h.y
+        target_type = "harvester"
+    end
+
+    local m = {
+        id = enemies.next_id,
+        x = ship.x,
+        y = ship.y + 10,
+        target_x = target_x,
+        target_y = target_y,
+        target_type = target_type,
+        speed = 0.6 + enemies.wave * 0.03,  -- Slow missiles!
+        damage = 40 + enemies.wave * 5,
+        health = 1,      -- One-click to destroy!
+        max_health = 1,
+        clickable = true,
+        trail = {}
+    }
+
+    add(enemies.missiles, m)
+    enemies.next_id += 1
+end
+
+function enemies_capital_ship_destroyed(ship)
+    local ship_type = CAPITAL_SHIP_TYPES[ship.type]
+
+    -- Big explosion
+    particles_spawn_explosion(ship.x, ship.y, {
+        count = 40,
+        colors = {COL_WHITE, COL_YELLOW, COL_ORANGE, COL_RED},
+        size = 50,
+        life = 60
+    })
+
+    -- Rewards
+    local bounty = 200 + enemies.wave * 50
+    resources.credits += bounty
+    notifications_spawn_alert(ship_type.name .. " DESTROYED! +$" .. bounty, COL_GREEN)
+
+    ship.active = false
+    enemies.capital_ship_cooldown = max(1200, 2400 - enemies.wave * 60)  -- 20-40 seconds
+end
+
+-- Click on capital ship to damage it
+function enemies_click_capital_ship(mx, my)
+    local ship = enemies.capital_ship
+    if not ship or not ship.active then return false end
+
+    local ship_type = CAPITAL_SHIP_TYPES[ship.type]
+    local size = ship_type.size
+
+    if mx >= ship.x - size and mx <= ship.x + size and
+       my >= ship.y - size / 2 and my <= ship.y + size / 2 then
+        -- Deal damage on click
+        local damage = 10
+        ship.health -= damage
+        notifications_spawn_float(ship.x, ship.y - 20, "-" .. damage, COL_YELLOW)
+
+        particles_spawn_burst(mx, my, {
+            count = 5,
+            color = COL_ORANGE,
+            speed_max = 2,
+            life = 15
+        })
+
+        return true
+    end
+
+    return false
 end
 
 -- ==========================================
 -- AERIAL THREATS - Missiles & Rebel Fighters
 -- ==========================================
 
+-- Legacy spawn function (no longer used for regular spawning - capital ships handle missiles)
 function enemies_spawn_aerial_threats()
-    -- Only spawn aerial threats after wave 3
-    if enemies.wave < 3 then return end
-
-    -- Missile spawning (starts wave 3)
-    enemies.missile_timer -= 1
-    if enemies.missile_timer <= 0 then
-        -- Spawn chance increases with wave
-        if rnd(1) < 0.3 + enemies.wave * 0.05 then
-            enemies_spawn_missile()
-        end
-        -- Cooldown between missiles (shorter as waves progress)
-        enemies.missile_timer = max(180, 600 - enemies.wave * 30)
-    end
-
-    -- Rebel fighter spawning (starts wave 5)
+    -- Rebel fighter spawning (starts wave 5) - independent of capital ships
     if enemies.wave >= 5 then
         enemies.fighter_timer -= 1
         if enemies.fighter_timer <= 0 then
-            if rnd(1) < 0.2 + enemies.wave * 0.03 then
-                enemies_spawn_rebel_fighter()
+            -- Only spawn fighters if no capital ship, otherwise capital ships bring them
+            if not enemies.capital_ship or not enemies.capital_ship.active then
+                if rnd(1) < 0.15 + enemies.wave * 0.02 then
+                    enemies_spawn_rebel_fighter()
+                end
             end
-            enemies.fighter_timer = max(300, 900 - enemies.wave * 40)
+            enemies.fighter_timer = max(400, 1000 - enemies.wave * 40)
         end
     end
 
     -- Enemy bomber spawning (requires high instability + threat)
-    -- Bombers specifically target anti-air defenses!
     enemies.bomber_timer -= 1
     if enemies.bomber_timer <= 0 then
-        -- Calculate combined threat threshold
         local instability = politics and (100 - politics.stability) or 0
         local combined_threat = enemies.threat_level + instability
 
-        -- Spawn bombers when threat+instability exceeds threshold (50+)
-        -- AND player has anti-air defenses to target
         if combined_threat >= 50 and #military.anti_air > 0 then
             if rnd(1) < 0.15 + (combined_threat - 50) * 0.005 then
                 enemies_spawn_enemy_bomber()
@@ -426,17 +800,17 @@ function enemies_spawn_aerial_threats()
 end
 
 function enemies_spawn_missile()
-    -- Target: base or a harvester
-    local target_angle = 0.5  -- Default to base
+    -- This is the legacy function - now missiles come from capital ships
+    -- Only used as fallback if somehow called directly
     local target_type = "base"
+    local target_x, target_y = PLANET_CENTER_X, HORIZON_Y + 40
 
     if #harvesters.list > 0 and rnd(1) < 0.6 then
         local h = harvesters.list[flr(rnd(#harvesters.list)) + 1]
-        target_angle = h.angle
+        target_x = h.x
+        target_y = h.y
         target_type = "harvester"
     end
-
-    local target_x, target_y = planet_angle_to_screen(target_angle, 20)
 
     -- Spawn from edge of screen
     local spawn_side = rnd(1) < 0.5 and -1 or 1
@@ -446,13 +820,13 @@ function enemies_spawn_missile()
         y = 60 + rnd(40),
         target_x = target_x,
         target_y = target_y,
-        target_angle = target_angle,
         target_type = target_type,
-        speed = 2 + enemies.wave * 0.1,
-        damage = 50 + enemies.wave * 5,
-        health = 20,
-        max_health = 20,
-        trail = {}  -- Smoke trail positions
+        speed = 0.6 + enemies.wave * 0.03,  -- Slow missiles!
+        damage = 40 + enemies.wave * 5,
+        health = 1,      -- One-click to destroy!
+        max_health = 1,
+        clickable = true,
+        trail = {}
     }
 
     add(enemies.missiles, m)
@@ -565,6 +939,25 @@ function enemies_missile_destroyed(m)
 
     -- Bonus for interception
     resources.credits += 25
+end
+
+-- Click on missile to destroy it (one-click kill!)
+function enemies_click_missile(mx, my)
+    for i = #enemies.missiles, 1, -1 do
+        local m = enemies.missiles[i]
+        if m.clickable then
+            local dx = mx - m.x
+            local dy = my - m.y
+            local dist = sqrt(dx * dx + dy * dy)
+
+            if dist < 15 then  -- Click radius
+                enemies_missile_destroyed(m)
+                deli(enemies.missiles, i)
+                return true
+            end
+        end
+    end
+    return false
 end
 
 function enemies_check_fighter_intercept(m)

@@ -148,6 +148,16 @@ function ui_create_buttons()
             ui.show_market = true
         end
     }))
+
+    ui.btn_religion = ui.buttons:add(Button.new({
+        x=370, y=row2, w=50, h=bh,
+        text="Religion", color=UI_BTN_PRIMARY,
+        hover_color=UI_BTN_PRIMARY_HOVER, visible=false,
+        on_click=function()
+            ui_close_all_panels()
+            ui.show_religion = true
+        end
+    }))
 end
 
 -- Close all expansion panels
@@ -155,6 +165,7 @@ function ui_close_all_panels()
     ui.show_colony = false
     ui.show_politics = false
     ui.show_market = false
+    ui.show_religion = false
     ui.show_military = false
     ui.show_menu = false
     game.show_research = false
@@ -221,35 +232,42 @@ function ui_update_buttons()
     ui.btn_nuke:set_text("NUKE x" .. nuke_count)
     ui.btn_nuke:set_enabled(nuke_count > 0 and military.nuke_cooldown <= 0)
 
-    -- Expansion system buttons - visible when unlocked
-    -- Colony includes terraforming when both are unlocked
+    -- Expansion system buttons - always visible, locked until tech researched
     local colony_unlocked = (colonization and colonization.unlocked) or (terraforming and terraforming.unlocked)
     local politics_unlocked = politics and politics.unlocked
     local market_unlocked = market and market.unlocked
 
-    -- Position expansion buttons dynamically based on which are unlocked
-    local exp_x = 370
+    -- Position expansion buttons - always show all three (left side of bottom bar)
+    local exp_x = 300
     local exp_y = 246
 
-    -- Colony button (combined with terraform)
-    ui.btn_colony:set_visible(colony_unlocked)
-    if colony_unlocked then
-        ui.btn_colony:set_pos(exp_x, exp_y)
-        exp_x += 52
-    end
+    -- Colony button (combined with terraform) - always visible
+    ui.btn_colony:set_visible(true)
+    ui.btn_colony:set_pos(exp_x, exp_y)
+    ui.btn_colony:set_enabled(colony_unlocked)
+    ui.btn_colony:set_text("Colony")
+    exp_x += 52
 
-    -- Politics/Government button
-    ui.btn_politics:set_visible(politics_unlocked)
-    if politics_unlocked then
-        ui.btn_politics:set_pos(exp_x, exp_y)
-        exp_x += 38
-    end
+    -- Politics/Government button - always visible
+    ui.btn_politics:set_visible(true)
+    ui.btn_politics:set_pos(exp_x, exp_y)
+    ui.btn_politics:set_enabled(politics_unlocked)
+    ui.btn_politics:set_text("Gov")
+    exp_x += 38
 
-    -- Market button
-    ui.btn_market:set_visible(market_unlocked)
-    if market_unlocked then
-        ui.btn_market:set_pos(exp_x, exp_y)
-    end
+    -- Market button - always visible
+    ui.btn_market:set_visible(true)
+    ui.btn_market:set_pos(exp_x, exp_y)
+    ui.btn_market:set_enabled(market_unlocked)
+    ui.btn_market:set_text("Market")
+    exp_x += 50
+
+    -- Religion button - always visible
+    local religion_unlocked = events and events.religion_enabled
+    ui.btn_religion:set_visible(true)
+    ui.btn_religion:set_pos(exp_x, exp_y)
+    ui.btn_religion:set_enabled(religion_unlocked)
+    ui.btn_religion:set_text("Faith")
 
     ui.buttons:update()
 end
@@ -266,21 +284,40 @@ function ui_draw_top_bar()
 
     local mx, my = mouse()
 
-    -- Menu button (hamburger icon)
-    local menu_x = 4
-    local menu_hovered = mx >= menu_x and mx <= menu_x + 14 and my >= 2 and my <= 13
-    local menu_col = menu_hovered and COL_WHITE or COL_LIGHT_GRAY
+    -- Menu button (hamburger icon with background)
+    local menu_x = 3
+    local menu_w = 16
+    local menu_h = 12
+    local menu_hovered = mx >= menu_x and mx <= menu_x + menu_w and my >= 2 and my <= 2 + menu_h
 
-    -- Draw hamburger icon
-    rectfill(menu_x, 3, menu_x + 10, 5, menu_col)
-    rectfill(menu_x, 6, menu_x + 10, 8, menu_col)
-    rectfill(menu_x, 9, menu_x + 10, 11, menu_col)
+    -- Draw button background
+    local bg_col = menu_hovered and COL_DARK_BLUE or COL_DARK_GRAY
+    local border_col = menu_hovered and COL_BLUE or COL_GRAY
+    local line_col = menu_hovered and COL_WHITE or COL_LIGHT_GRAY
+
+    rrectfill(menu_x, 2, menu_w, menu_h, 2, bg_col)
+    rrect(menu_x, 2, menu_w, menu_h, 2, border_col)
+
+    -- Draw three horizontal lines (hamburger)
+    local line_x = menu_x + 3
+    local line_w = 10
+    line(line_x, 5, line_x + line_w - 1, 5, line_col)
+    line(line_x, 8, line_x + line_w - 1, 8, line_col)
+    line(line_x, 11, line_x + line_w - 1, 11, line_col)
 
     print("Spice:" .. format_number(resources.spice), 20, 5, UI_COL_SPICE)
     print("$" .. format_number(resources.credits), 100, 5, UI_COL_CREDITS)
 
     if resources.spice_per_second > 0 then
         print("+" .. format_number(resources.spice_per_second) .. "/s", 155, 5, UI_COL_WARNING)
+    end
+
+    -- Planet name centered in top bar
+    local planet_def = campaign_get_current_planet and campaign_get_current_planet()
+    if planet_def then
+        local planet_name = planet_def.name
+        local name_w = print(planet_name, 0, -1000)
+        print(planet_name, (480 - name_w) / 2, 5, planet_def.color or COL_WHITE)
     end
 
     -- Show wave info or countdown to first wave
@@ -353,7 +390,7 @@ end
 
 function ui_handle_click(mx, my)
     -- Check menu button in top bar (hamburger icon)
-    if mx >= 4 and mx <= 18 and my >= 2 and my <= 13 then
+    if mx >= 3 and mx <= 19 and my >= 2 and my <= 14 then
         ui_close_all_panels()
         ui.show_menu = not ui.show_menu
         return true
@@ -516,6 +553,8 @@ function ui_draw_expansion_panels()
         ui_draw_politics_panel()
     elseif ui.show_market then
         ui_draw_market_panel()
+    elseif ui.show_religion then
+        ui_draw_religion_panel()
     end
 end
 
@@ -937,6 +976,74 @@ function ui_draw_market_panel()
     ui.expansion_buttons.market["qty_up"] = {type = "qty_up", x = mx + 75, y = my - 2, w = 20, h = 12}
     rrectfill(mx + 75, my - 2, 20, 12, 2, COL_DARK_GRAY)
     print("+", mx + 82, my, COL_WHITE)
+end
+
+-- Religion/Faith Panel
+function ui_draw_religion_panel()
+    local px, py = 140, 30
+    local pw, ph = 200, 180
+
+    -- Panel background
+    rrectfill(px, py, pw, ph, 4, COL_DARK_PURPLE)
+    rrect(px, py, pw, ph, 4, COL_PURPLE)
+
+    -- Title
+    local title = "FAITH"
+    local tw = print(title, 0, -1000)
+    print(title, px + (pw - tw) / 2, py + 8, COL_LILAC)
+
+    local cx = px + 10
+    local cy = py + 28
+
+    -- Check if religion is enabled
+    if not events or not events.religion_enabled then
+        print("Build Temple District", cx, cy, COL_DARK_GRAY)
+        print("to unlock Faith", cx, cy + 12, COL_DARK_GRAY)
+        return
+    end
+
+    -- Religion stats
+    print("Temple District Active", cx, cy, COL_LIME)
+    cy += 16
+
+    -- Stability bonus from religion
+    local stab_bonus = 10  -- From temple_district tech
+    print("Stability Bonus: +" .. stab_bonus, cx, cy, COL_WHITE)
+    cy += 12
+
+    -- Recent religion events
+    print("Recent Events:", cx, cy, COL_YELLOW)
+    cy += 12
+
+    -- Show recent religion events from event history
+    local religion_events = 0
+    if events.history then
+        for i = #events.history, max(1, #events.history - 5), -1 do
+            local e = events.history[i]
+            if e and e.category == "religion" then
+                print("- " .. (e.name or "Religious event"), cx, cy, COL_LIGHT_GRAY)
+                cy += 10
+                religion_events += 1
+                if religion_events >= 3 then break end
+            end
+        end
+    end
+
+    if religion_events == 0 then
+        print("No recent events", cx, cy, COL_DARK_GRAY)
+        cy += 10
+    end
+
+    cy += 8
+
+    -- Faith effects description
+    print("Faith provides:", cx, cy, COL_WHITE)
+    cy += 12
+    print("- Stability boosts", cx, cy, COL_LIGHT_GRAY)
+    cy += 10
+    print("- Random blessings", cx, cy, COL_LIGHT_GRAY)
+    cy += 10
+    print("- Pilgrim income", cx, cy, COL_LIGHT_GRAY)
 end
 
 -- ============================================

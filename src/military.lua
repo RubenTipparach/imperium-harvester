@@ -65,6 +65,10 @@ function military_init()
     military.nuke_cooldown = 0
 end
 
+-- Base center position for military units
+local MILITARY_BASE_X = PLANET_CENTER_X
+local MILITARY_BASE_Y = HORIZON_Y + 40
+
 -- Assign patrol positions to spread units evenly among harvesters
 function military_assign_patrol_positions()
     -- Gather all ground units
@@ -77,26 +81,26 @@ function military_assign_patrol_positions()
     -- Get all harvester positions (or use base + default positions if no harvesters)
     local protect_points = {}
 
-    -- Always include base
-    add(protect_points, 0.5)
+    -- Always include base (screen coordinates)
+    add(protect_points, {x = MILITARY_BASE_X, y = MILITARY_BASE_Y})
 
-    -- Add harvester positions
+    -- Add harvester positions (now in screen coordinates)
     for h in all(harvesters.list) do
-        add(protect_points, h.angle)
+        add(protect_points, {x = h.x, y = h.y})
     end
 
     -- Assign units to protect points, distributing evenly
     for i, unit in ipairs(all_units) do
         -- Cycle through protect points
         local point_idx = ((i - 1) % #protect_points) + 1
-        local target_angle = protect_points[point_idx]
+        local target = protect_points[point_idx]
 
         -- Add small offset so units don't stack exactly on harvester
-        -- Offset alternates left/right based on how many units are at this point
         local units_at_point = flr((i - 1) / #protect_points)
-        local offset = (units_at_point + 1) * 0.03 * (i % 2 == 0 and 1 or -1)
+        local offset_x = (units_at_point + 1) * 15 * (i % 2 == 0 and 1 or -1)
 
-        unit.patrol_angle = mid(ANGLE_MIN, target_angle + offset, ANGLE_MAX)
+        unit.patrol_x = target.x + offset_x
+        unit.patrol_y = target.y
     end
 end
 
@@ -268,18 +272,31 @@ function military_update_anti_air(aa)
 end
 
 function military_update_ground_unit(unit)
-    -- Find nearby enemy
-    local enemy = enemies_find_nearest(unit.angle, unit.patrol_radius or 0.25)
+    -- Find nearby enemy (now using screen coordinates)
+    local enemy = enemies_find_nearest_xy(unit.x, unit.y, unit.patrol_radius or 100)
 
     if enemy then
         unit.target = enemy
 
-        -- Move toward enemy
-        local diff = enemy.angle - unit.angle
-        if abs(diff) > 0.02 then
-            local dir = diff > 0 and 1 or -1
-            unit.angle += dir * unit.speed
-            unit.angle = mid(ANGLE_MIN, unit.angle, ANGLE_MAX)
+        -- Move toward enemy using screen coordinates
+        local dx = enemy.x - unit.x
+        local dy = enemy.y - unit.y
+        local dist = sqrt(dx * dx + dy * dy)
+
+        if dist > 15 then
+            -- Move toward enemy
+            local move_speed = unit.speed
+            unit.vx = (dx / dist) * move_speed
+            unit.vy = (dy / dist) * move_speed
+
+            local new_x = unit.x + unit.vx
+            local new_y = unit.y + unit.vy
+
+            -- Stay on planet surface
+            if planet_is_on_surface(new_x, new_y) then
+                unit.x = new_x
+                unit.y = new_y
+            end
         else
             -- In range - attack
             unit.attack_timer -= 1
@@ -288,8 +305,7 @@ function military_update_ground_unit(unit)
                 unit.attack_timer = unit.attack_speed
 
                 -- Visual
-                local ex, ey = enemy.x, enemy.y
-                particles_spawn_burst(ex, ey, {
+                particles_spawn_burst(enemy.x, enemy.y, {
                     count = 2,
                     color = COL_YELLOW,
                     speed_max = 2,
@@ -298,17 +314,33 @@ function military_update_ground_unit(unit)
             end
         end
     else
-        -- Patrol near assigned position
-        local diff = unit.patrol_angle - unit.angle
-        if abs(diff) > 0.05 then
-            local dir = diff > 0 and 1 or -1
-            unit.angle += dir * unit.speed * 0.3
-            unit.angle = mid(ANGLE_MIN, unit.angle, ANGLE_MAX)
+        -- Patrol near assigned position using screen coordinates
+        local dx = (unit.patrol_x or unit.x) - unit.x
+        local dy = (unit.patrol_y or unit.y) - unit.y
+        local dist = sqrt(dx * dx + dy * dy)
+
+        if dist > 20 then
+            local move_speed = unit.speed * 0.5
+            unit.vx = (dx / dist) * move_speed
+            unit.vy = (dy / dist) * move_speed
+
+            local new_x = unit.x + unit.vx
+            local new_y = unit.y + unit.vy
+
+            if planet_is_on_surface(new_x, new_y) then
+                unit.x = new_x
+                unit.y = new_y
+            end
         end
     end
 
-    -- Update position
-    unit.x, unit.y = planet_angle_to_screen(unit.angle, 8)
+    -- Keep within play area
+    unit.y = min(unit.y, PLAY_AREA_BOTTOM - 10)
+
+    -- Update facing direction
+    if unit.vx and abs(unit.vx) > 0.1 then
+        unit.facing = unit.vx > 0 and 1 or -1
+    end
 end
 
 function military_update_satellite(sat)
@@ -620,8 +652,8 @@ function military_draw_ground_unit(unit, color)
     circfill(x, y - 4, 3, color)
     rectfill(x - 2, y - 1, x + 2, y + 4, color)
 
-    -- Weapon
-    local weapon_dir = unit.target and (unit.target.angle > unit.angle and 1 or -1) or 1
+    -- Weapon (use facing direction)
+    local weapon_dir = unit.facing or 1
     line(x, y, x + weapon_dir * 6, y - 2, COL_LIGHT_GRAY)
 
     -- Health bar (always show)
@@ -840,22 +872,29 @@ function military_hire_mercenary()
         return false
     end
 
+    -- Spawn near base with slight random offset
+    local spawn_x = MILITARY_BASE_X + rnd(40) - 20
+    local spawn_y = MILITARY_BASE_Y + rnd(20) - 10
+
     local m = {
         id = military.next_id,
-        angle = 0.5 + (rnd(0.2) - 0.1),
-        x = 0, y = 0,
-        patrol_angle = 0.5 + (rnd(0.4) - 0.2),
-        patrol_radius = 0.25,
-        speed = 0.0008,  -- Slowed from 0.002
+        x = spawn_x,
+        y = spawn_y,
+        vx = 0,
+        vy = 0,
+        patrol_x = spawn_x,
+        patrol_y = spawn_y,
+        patrol_radius = 100,  -- Pixels now, not angle
+        speed = 1.2,  -- Pixels per frame
         damage = 15,
-        attack_speed = 60,  -- Slower attack (was 45)
+        attack_speed = 60,
         attack_timer = 0,
         health = 50,
         max_health = 50,
         duration = MERCENARY_DURATION,
-        target = nil
+        target = nil,
+        facing = 1
     }
-    m.x, m.y = planet_angle_to_screen(m.angle, 8)
 
     add(military.mercenaries, m)
     military.next_id += 1
@@ -883,23 +922,30 @@ function military_train_soldier()
         return false
     end
 
+    -- Spawn near base with slight random offset
+    local spawn_x = MILITARY_BASE_X + rnd(40) - 20
+    local spawn_y = MILITARY_BASE_Y + rnd(20) - 10
+
     local s = {
         id = military.next_id,
-        angle = 0.5 + (rnd(0.2) - 0.1),
-        x = 0, y = 0,
-        patrol_angle = 0.5 + (rnd(0.4) - 0.2),
-        patrol_radius = 0.3,
-        speed = 0.001,  -- Slowed from 0.0025
+        x = spawn_x,
+        y = spawn_y,
+        vx = 0,
+        vy = 0,
+        patrol_x = spawn_x,
+        patrol_y = spawn_y,
+        patrol_radius = 120,  -- Pixels now, not angle
+        speed = 1.5,  -- Pixels per frame (faster than mercs)
         damage = 25,
-        attack_speed = 45,  -- Slower attack (was 30)
+        attack_speed = 45,
         attack_timer = 0,
         health = 100,
         max_health = 100,
         upkeep = SOLDIER_UPKEEP,
         morale = 100,
-        target = nil
+        target = nil,
+        facing = 1
     }
-    s.x, s.y = planet_angle_to_screen(s.angle, 8)
 
     add(military.soldiers, s)
     military.next_id += 1
@@ -1296,13 +1342,19 @@ end
 -- ==========================================
 
 function military_add_soldier_free()
+    local spawn_x = MILITARY_BASE_X + rnd(40) - 20
+    local spawn_y = MILITARY_BASE_Y + rnd(20) - 10
+
     local s = {
         id = military.next_id,
-        angle = 0.5 + (rnd(0.2) - 0.1),
-        x = 0, y = 0,
-        patrol_angle = 0.5 + (rnd(0.4) - 0.2),
-        patrol_radius = 0.3,
-        speed = 0.001,
+        x = spawn_x,
+        y = spawn_y,
+        vx = 0,
+        vy = 0,
+        patrol_x = spawn_x,
+        patrol_y = spawn_y,
+        patrol_radius = 120,
+        speed = 1.5,
         damage = 25,
         attack_speed = 45,
         attack_timer = 0,
@@ -1310,9 +1362,9 @@ function military_add_soldier_free()
         max_health = 100,
         upkeep = SOLDIER_UPKEEP,
         morale = 100,
-        target = nil
+        target = nil,
+        facing = 1
     }
-    s.x, s.y = planet_angle_to_screen(s.angle, 8)
     add(military.soldiers, s)
     military.next_id += 1
 end

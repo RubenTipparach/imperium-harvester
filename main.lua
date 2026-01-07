@@ -116,6 +116,8 @@ function _update()
     if game.state == "campaign" then
         -- Handle input in campaign mode
         handle_input()
+        -- Update starmap systems (research, passive income)
+        campaign_starmap_update()
         -- Minimal updates in campaign screen
         notifications_update()
         particles_update()
@@ -401,10 +403,17 @@ function process_click(x, y)
         return
     end
 
-    -- Check if clicking on an enemy (to attack them!)
+    -- Check aerial targets first (fighters, bombers, missiles, wildlife)
+    local aerial = find_aerial_target_at(x, y)
+    if aerial then
+        attack_aerial_target(aerial, x, y)
+        return
+    end
+
+    -- Check if clicking on a ground enemy
     local enemy = find_enemy_at(x, y)
     if enemy then
-        attack_enemy(enemy, x, y)
+        attack_enemy(enemy.target, x, y)
         return
     end
 
@@ -415,7 +424,7 @@ function process_click(x, y)
     end
 end
 
--- Find enemy near click position
+-- Find enemy near click position (ground enemies)
 function find_enemy_at(x, y)
     local click_radius = 15  -- How close click needs to be
 
@@ -425,7 +434,67 @@ function find_enemy_at(x, y)
         local dist = sqrt(dx * dx + dy * dy)
 
         if dist < click_radius then
-            return e
+            return {type = "enemy", target = e}
+        end
+    end
+
+    return nil
+end
+
+-- Find aerial target near click position (fighters, bombers, missiles, wildlife, capital ships)
+function find_aerial_target_at(x, y)
+    local click_radius = 20  -- Slightly larger for aerial targets
+
+    -- Check capital ship first (big target)
+    local ship = enemies.capital_ship
+    if ship and ship.active then
+        local ship_type = CAPITAL_SHIP_TYPES[ship.type]
+        local size = ship_type and ship_type.size or 20
+        if x >= ship.x - size and x <= ship.x + size and
+           y >= ship.y - size / 2 and y <= ship.y + size / 2 then
+            return {type = "capital_ship", target = ship}
+        end
+    end
+
+    -- Check enemy fighters
+    for f in all(enemies.rebel_fighters) do
+        local dx = f.x - x
+        local dy = f.y - y
+        local dist = sqrt(dx * dx + dy * dy)
+        if dist < click_radius then
+            return {type = "fighter", target = f}
+        end
+    end
+
+    -- Check enemy bombers
+    for b in all(enemies.enemy_bombers) do
+        local dx = b.x - x
+        local dy = b.y - y
+        local dist = sqrt(dx * dx + dy * dy)
+        if dist < click_radius then
+            return {type = "bomber", target = b}
+        end
+    end
+
+    -- Check missiles (easy to hit now!)
+    for m in all(enemies.missiles) do
+        local dx = m.x - x
+        local dy = m.y - y
+        local dist = sqrt(dx * dx + dy * dy)
+        if dist < click_radius then
+            return {type = "missile", target = m}
+        end
+    end
+
+    -- Check wildlife
+    if planet_hazards then
+        for w in all(planet_hazards.wildlife) do
+            local dx = w.x - x
+            local dy = w.y - y
+            local dist = sqrt(dx * dx + dy * dy)
+            if dist < click_radius then
+                return {type = "wildlife", target = w}
+            end
         end
     end
 
@@ -450,6 +519,67 @@ function attack_enemy(enemy, x, y)
         speed_max = 3,
         life = 20,
         gravity = 0.1
+    })
+end
+
+-- Attack aerial target (fighter, bomber, missile, wildlife, capital ship)
+function attack_aerial_target(target_info, x, y)
+    local damage = 10 + resources.click_multiplier * 3  -- More damage for aerial
+
+    local target = target_info.target
+    local target_type = target_info.type
+
+    -- Deal damage based on type
+    if target_type == "capital_ship" then
+        -- Capital ships take click damage
+        target.health -= damage
+        if target.health <= 0 then
+            enemies_capital_ship_destroyed(target)
+        end
+    elseif target_type == "fighter" then
+        target.health -= damage
+        if target.health <= 0 then
+            enemies_rebel_fighter_destroyed(target)
+            del(enemies.rebel_fighters, target)
+        end
+    elseif target_type == "bomber" then
+        target.health -= damage
+        if target.health <= 0 then
+            enemies_enemy_bomber_destroyed(target)
+            del(enemies.enemy_bombers, target)
+        end
+    elseif target_type == "missile" then
+        -- Missiles are one-click kills now!
+        enemies_missile_destroyed(target)
+        del(enemies.missiles, target)
+        return  -- No additional feedback needed
+    elseif target_type == "wildlife" then
+        target.health -= damage
+        if target.health <= 0 then
+            -- Wildlife death explosion
+            particles_spawn_explosion(target.x, target.y, {
+                count = 8,
+                colors = {COL_PURPLE, COL_RED, COL_DARK_PURPLE},
+                size = 15,
+                life = 20
+            })
+            del(planet_hazards.wildlife, target)
+            -- Bonus for killing wildlife
+            resources.credits += 15
+            notifications_spawn_float(x, y - 25, "+$15", COL_GREEN)
+        end
+    end
+
+    -- Visual feedback
+    notifications_spawn_float(x, y - 15, "-" .. flr(damage), COL_WHITE)
+
+    particles_spawn_burst(x, y, {
+        count = 6,
+        color = COL_YELLOW,
+        speed_min = 1,
+        speed_max = 2,
+        life = 15,
+        gravity = 0
     })
 end
 

@@ -14,6 +14,11 @@ function planet_init()
         planet_render_generate(planet_def)
     end
 
+    -- Reset hazards for new planet
+    if hazards_reset then
+        hazards_reset()
+    end
+
     -- Clear existing entities
     planet.rocks = {}
     planet.spice_deposits = {}

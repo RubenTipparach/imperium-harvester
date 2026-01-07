@@ -98,6 +98,12 @@ function campaign_ui_draw()
     local pp_text = "Prestige: " .. campaign.prestige_points
     print(pp_text, SW - 100, 10, COL_YELLOW)
 
+    -- Credits
+    print("$" .. format_number(campaign.persistent_credits), 10, 10, COL_GREEN)
+
+    -- Research progress (right side)
+    campaign_ui_draw_research_status()
+
     -- Tab buttons
     campaign_ui_draw_tabs()
 
@@ -114,6 +120,102 @@ function campaign_ui_draw()
 
     -- Bottom bar with selected planet info
     campaign_ui_draw_bottom_bar()
+
+    -- Passive income panel (if any conquered planets)
+    campaign_ui_draw_passive_panel()
+end
+
+-- Draw research status in top-right area
+function campaign_ui_draw_research_status()
+    local rx = SW - 200
+    local ry = 52
+
+    -- Research box
+    rrectfill(rx, ry, 190, 42, 3, COL_DARK_PURPLE)
+    rrect(rx, ry, 190, 42, 3, COL_PURPLE)
+
+    local research = campaign.research
+    if research.researching then
+        local tech = TECHS and TECHS[research.researching]
+        if tech then
+            -- Tech name
+            print("Researching:", rx + 5, ry + 5, COL_LIGHT_GRAY)
+            print(tech.name, rx + 75, ry + 5, COL_WHITE)
+
+            -- Progress bar
+            local progress = research.progress / tech.time
+            local bar_w = 180
+            rectfill(rx + 5, ry + 18, rx + 5 + bar_w, ry + 24, COL_DARK_GRAY)
+            rectfill(rx + 5, ry + 18, rx + 5 + bar_w * progress, ry + 24, COL_BLUE)
+            rect(rx + 5, ry + 18, rx + 5 + bar_w, ry + 24, COL_NAVY)
+
+            -- Percentage
+            local pct = flr(progress * 100)
+            print(pct .. "%", rx + 85, ry + 28, COL_WHITE)
+
+            -- Research packs
+            if research.packs > 0 then
+                print("Packs: " .. research.packs, rx + 130, ry + 28, COL_LIME)
+            end
+        end
+    else
+        print("No active research", rx + 40, ry + 12, COL_DARK_GRAY)
+        if #research.queue > 0 then
+            print("Queue: " .. #research.queue .. " techs", rx + 50, ry + 24, COL_YELLOW)
+        end
+    end
+end
+
+-- Draw passive income panel
+function campaign_ui_draw_passive_panel()
+    -- Count conquered planets
+    local conquered_count = 0
+    for _ in pairs(campaign.planets_conquered) do
+        conquered_count += 1
+    end
+
+    if conquered_count == 0 then return end
+
+    local px = 10
+    local py = 52
+    local pw = 140
+    local ph = 62
+
+    rrectfill(px, py, pw, ph, 3, COL_DARK_BLUE)
+    rrect(px, py, pw, ph, 3, COL_NAVY)
+
+    print("Passive Income", px + 5, py + 5, COL_LIGHT_GRAY)
+
+    local passive = campaign.passive
+    print("Spice: " .. flr(passive.spice), px + 5, py + 18, COL_ORANGE)
+    print("Credits: $" .. flr(passive.credits), px + 5, py + 28, COL_GREEN)
+    print("Research: " .. flr(passive.research_points), px + 5, py + 38, COL_BLUE)
+
+    -- Collect button (only if something to collect)
+    local total = flr(passive.spice) + flr(passive.credits)
+    if total > 0 then
+        local btn_x = px + 5
+        local btn_y = py + 48
+        local btn_w = 60
+        local btn_h = 12
+
+        rrectfill(btn_x, btn_y, btn_w, btn_h, 2, COL_DARK_GREEN)
+        rrect(btn_x, btn_y, btn_w, btn_h, 2, COL_GREEN)
+        print("Collect", btn_x + 10, btn_y + 2, COL_WHITE)
+
+        -- Store button bounds for click detection
+        campaign_ui.collect_btn = {x = btn_x, y = btn_y, w = btn_w, h = btn_h}
+    else
+        campaign_ui.collect_btn = nil
+    end
+
+    -- Research pack buy button
+    local pack_x = px + 75
+    local pack_y = py + 48
+    rrectfill(pack_x, pack_y, 60, 12, 2, COL_DARK_PURPLE)
+    rrect(pack_x, pack_y, 60, 12, 2, COL_PURPLE)
+    print("Pack $500", pack_x + 5, pack_y + 2, COL_WHITE)
+    campaign_ui.pack_btn = {x = pack_x, y = pack_y, w = 60, h = 12}
 end
 
 function campaign_ui_draw_tabs()
@@ -216,12 +318,12 @@ function campaign_ui_draw_planet_node(x, y, id, planet)
         circfill(x, y, radius, COL_DARK_GREEN)
         circfill(x, y, radius - 3, col)
     elseif available then
-        -- Pulsing for available (but not if selected)
+        -- Pulsing only when selected
         if selected then
-            circfill(x, y, radius, col)
-        else
             local pulse = sin(game.tick * 0.05) * 2
             circfill(x, y, radius + pulse, col)
+        else
+            circfill(x, y, radius, col)
         end
     else
         -- Locked (dark)
@@ -489,6 +591,26 @@ function campaign_ui_handle_click(mx, my)
     -- Tab click handlers
     if campaign_ui.tab == "shop" then
         if campaign_ui_handle_shop_click(mx, my) then return true end
+    end
+
+    -- Check passive income panel buttons (on map tab)
+    if campaign_ui.tab == "map" then
+        -- Collect button
+        if campaign_ui.collect_btn then
+            local btn = campaign_ui.collect_btn
+            if mx >= btn.x and mx <= btn.x + btn.w and my >= btn.y and my <= btn.y + btn.h then
+                campaign_collect_passive()
+                return true
+            end
+        end
+        -- Research pack button
+        if campaign_ui.pack_btn then
+            local btn = campaign_ui.pack_btn
+            if mx >= btn.x and mx <= btn.x + btn.w and my >= btn.y and my <= btn.y + btn.h then
+                campaign_buy_research_pack()
+                return true
+            end
+        end
     end
 
     -- Check launch button

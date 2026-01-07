@@ -1,9 +1,14 @@
 -- Harvester units that automatically collect spice
+-- Uses free screen coordinate movement (x, y) instead of polar coordinates
 
 harvesters = {
     list = {},
     next_id = 1
 }
+
+-- Base center position for returning/unloading
+local BASE_X = PLANET_CENTER_X
+local BASE_Y = HORIZON_Y + 30  -- Just below horizon center
 
 function harvesters_init()
     harvesters.list = {}
@@ -22,19 +27,27 @@ function harvesters_update_one(h)
         -- Find a random spice deposit to harvest
         local deposit = planet_get_random_deposit()
         if deposit then
-            h.target_angle = deposit.angle
+            -- Get deposit screen position
+            local dx, dy = planet_angle_to_screen(deposit.angle, deposit.depth)
+            h.target_x = dx
+            h.target_y = dy
             h.target_deposit = deposit
             h.state = "moving"
         end
 
     elseif h.state == "moving" then
-        -- Move toward target
-        local diff = h.target_angle - h.angle
+        -- Move toward target using velocity
+        local dx = h.target_x - h.x
+        local dy = h.target_y - h.y
+        local dist = sqrt(dx * dx + dy * dy)
 
-        -- Move in shorter direction
-        if abs(diff) < 0.01 then
-            -- Arrived
-            h.angle = h.target_angle
+        if dist < 5 then
+            -- Arrived at target
+            h.x = h.target_x
+            h.y = h.target_y
+            h.vx = 0
+            h.vy = 0
+
             if h.returning then
                 h.state = "unloading"
                 h.returning = false
@@ -44,11 +57,30 @@ function harvesters_update_one(h)
                 h.harvest_timer = 0
             end
         else
-            -- Move toward target
-            local dir = diff > 0 and 1 or -1
-            h.angle += dir * h.speed
-            -- Clamp to valid range (keep on visible portion of planet)
-            h.angle = mid(ANGLE_MIN, h.angle, ANGLE_MAX)
+            -- Set velocity toward target
+            local speed = h.speed
+            h.vx = (dx / dist) * speed
+            h.vy = (dy / dist) * speed
+
+            -- Apply velocity
+            local new_x = h.x + h.vx
+            local new_y = h.y + h.vy
+
+            -- Ensure we stay on planet surface
+            if planet_is_on_surface(new_x, new_y) then
+                h.x = new_x
+                h.y = new_y
+            else
+                -- Slide along edge if we'd go off
+                if planet_is_on_surface(new_x, h.y) then
+                    h.x = new_x
+                elseif planet_is_on_surface(h.x, new_y) then
+                    h.y = new_y
+                end
+            end
+
+            -- Keep above play area bottom
+            h.y = min(h.y, PLAY_AREA_BOTTOM - 10)
         end
 
     elseif h.state == "harvesting" then
@@ -60,8 +92,7 @@ function harvesters_update_one(h)
             h.spice_held += amount
 
             -- Visual feedback
-            local x, y = planet_angle_to_screen(h.angle, 5)
-            particles_spawn_burst(x, y - 5, {
+            particles_spawn_burst(h.x, h.y - 5, {
                 count = 2,
                 color = COL_ORANGE,
                 speed_max = 1,
@@ -73,7 +104,8 @@ function harvesters_update_one(h)
         -- Check if full or deposit exhausted
         if h.spice_held >= h.capacity then
             h.state = "moving"
-            h.target_angle = 0.5  -- Return to base
+            h.target_x = BASE_X
+            h.target_y = BASE_Y
             h.returning = true
         end
 
@@ -95,8 +127,10 @@ function harvesters_update_one(h)
         end
     end
 
-    -- Update screen position
-    h.x, h.y = planet_angle_to_screen(h.angle, 5)
+    -- Update facing direction based on velocity
+    if abs(h.vx) > 0.1 then
+        h.facing = h.vx > 0 and 1 or -1
+    end
 end
 
 function harvesters_draw()
@@ -109,7 +143,7 @@ function harvesters_draw_one(h)
     local x, y = h.x, h.y
 
     -- Harvester body (tank-like)
-    local flip = h.angle < 0.5 and 1 or -1
+    local flip = h.facing or 1
 
     -- Treads
     rectfill(x - 8, y + 2, x + 8, y + 5, COL_DARK_GRAY)
@@ -152,14 +186,6 @@ function harvesters_draw_one(h)
         local health_col = fill > 0.5 and COL_GREEN or (fill > 0.25 and COL_YELLOW or COL_RED)
         rectfill(bar_x, bar_y, bar_x + bar_w * fill, bar_y + 2, health_col)
     end
-
-    -- State indicator
-    local state_char = ""
-    if h.state == "harvesting" then state_char = "H"
-    elseif h.state == "moving" then state_char = ">"
-    elseif h.state == "unloading" then state_char = "U"
-    end
-    -- print(state_char, x - 2, y - 20, COL_WHITE)
 end
 
 function harvesters_get_cost()
@@ -180,20 +206,28 @@ function harvesters_purchase()
         return false
     end
 
-    -- Create new harvester - scatter them around the planet surface
-    -- Start near base (0.5) but offset a bit based on how many we have
-    local offset = (#harvesters.list * 0.12) - 0.12  -- Spread them out
-    local start_angle = 0.5 + offset
-    start_angle = mid(ANGLE_MIN, start_angle, ANGLE_MAX)  -- Keep within visible arc
+    harvesters_spawn_at_base()
+    notifications_spawn_alert("Harvester deployed!", COL_GREEN)
+    return true
+end
+
+-- Spawn a harvester at the base
+function harvesters_spawn_at_base()
+    -- Spawn near base with slight offset based on count
+    local offset_x = (#harvesters.list % 3 - 1) * 25
+    local start_x = BASE_X + offset_x
+    local start_y = BASE_Y + rnd(20) - 10
 
     local h = {
         id = harvesters.next_id,
-        angle = start_angle,
-        x = 0,
-        y = 0,
-        target_angle = start_angle,
+        x = start_x,
+        y = start_y,
+        vx = 0,
+        vy = 0,
+        target_x = start_x,
+        target_y = start_y,
         target_deposit = nil,
-        speed = HARVESTER_SPEED,
+        speed = 1.5,  -- Pixels per frame (faster than old 0.002 angle speed)
         capacity = HARVESTER_CAPACITY,
         harvest_rate = HARVESTER_HARVEST_RATE,
         spice_held = 0,
@@ -202,15 +236,12 @@ function harvesters_purchase()
         unload_timer = 0,
         returning = false,
         health = 100,
-        max_health = 100
+        max_health = 100,
+        facing = 1
     }
-    h.x, h.y = planet_angle_to_screen(h.angle, 5)
 
     add(harvesters.list, h)
     harvesters.next_id += 1
-
-    notifications_spawn_alert("Harvester deployed!", COL_GREEN)
-    return true
 end
 
 -- Free harvester (for campaign shop starter)
@@ -219,32 +250,7 @@ function harvesters_add_free()
         return false
     end
 
-    local offset = (#harvesters.list * 0.12) - 0.12
-    local start_angle = 0.5 + offset
-    start_angle = mid(ANGLE_MIN, start_angle, ANGLE_MAX)
-
-    local h = {
-        id = harvesters.next_id,
-        angle = start_angle,
-        x = 0,
-        y = 0,
-        target_angle = start_angle,
-        target_deposit = nil,
-        speed = HARVESTER_SPEED,
-        capacity = HARVESTER_CAPACITY,
-        harvest_rate = HARVESTER_HARVEST_RATE,
-        spice_held = 0,
-        state = "idle",
-        harvest_timer = 0,
-        unload_timer = 0,
-        returning = false,
-        health = 100,
-        max_health = 100
-    }
-    h.x, h.y = planet_angle_to_screen(h.angle, 5)
-
-    add(harvesters.list, h)
-    harvesters.next_id += 1
+    harvesters_spawn_at_base()
     return true
 end
 
@@ -276,12 +282,15 @@ function harvesters_destroy(h)
     resources.spice_per_second = #harvesters.list * HARVESTER_HARVEST_RATE * 2
 end
 
-function harvesters_find_nearest(angle, max_dist)
+-- Find nearest harvester to screen position
+function harvesters_find_nearest(x, y, max_dist)
     local nearest = nil
     local nearest_dist = max_dist or 999
 
     for h in all(harvesters.list) do
-        local dist = abs(h.angle - angle)
+        local dx = h.x - x
+        local dy = h.y - y
+        local dist = sqrt(dx * dx + dy * dy)
         if dist < nearest_dist then
             nearest_dist = dist
             nearest = h

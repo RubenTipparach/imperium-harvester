@@ -10,7 +10,7 @@ PLANET_TYPES = {
         color = COL_ORANGE,
         color_dark = COL_BROWN,
         difficulty = 1,
-        prestige_reward = 1,
+        prestige_reward = 3,
 
         victory = {
             type = "waves",
@@ -38,15 +38,15 @@ PLANET_TYPES = {
         }
     },
 
-    -- Planet 2: Harsh desert
+    -- Planet 2: Ocean world with tropical storms
     {
         id = 2,
         name = "Caladan Minor",
-        desc = "Frequent sandstorms reduce visibility.",
-        color = COL_TAN,
-        color_dark = COL_RUST,
+        desc = "Tropical storms flood the lowlands.",
+        color = COL_TEAL,
+        color_dark = COL_DARK_TEAL,
         difficulty = 2,
-        prestige_reward = 2,
+        prestige_reward = 4,
 
         victory = {
             type = "waves",
@@ -62,20 +62,21 @@ PLANET_TYPES = {
             storms = true
         },
 
-        hazards = {"sandstorms"},
+        hazards = {"tropical_storms"},
         hazard_config = {
-            sandstorm_frequency = 0.03,  -- 3% chance per check
-            sandstorm_duration = 600     -- 10 seconds
+            storm_frequency = 0.025,  -- 2.5% chance per check
+            storm_duration = 480,     -- 8 seconds
+            storm_damage = 5          -- Lightning strike damage
         },
 
         visuals = {
             seed = 23456,
-            palette = {COL_RUST, COL_TAN, COL_PEACH, COL_LIGHT_GRAY},
+            palette = {COL_DARK_TEAL, COL_TEAL, COL_SKY, COL_BLUE},
             noise_scale = 0.04,
             octaves = 4,
             has_clouds = true,
-            cloud_color = COL_TAN,
-            cloud_speed = 0.8
+            cloud_color = COL_DARK_GRAY,
+            cloud_speed = 1.2
         }
     },
 
@@ -87,7 +88,7 @@ PLANET_TYPES = {
         color = COL_DARK_GREEN,
         color_dark = COL_DARK_TEAL,
         difficulty = 2,
-        prestige_reward = 2,
+        prestige_reward = 4,
 
         victory = {
             type = "spice",
@@ -104,9 +105,9 @@ PLANET_TYPES = {
 
         hazards = {"wildlife"},
         hazard_config = {
-            wildlife_spawn_rate = 0.02,
+            wildlife_population = 10,  -- Fixed population, doesn't respawn
             wildlife_damage = 10,
-            wildlife_health = 50
+            wildlife_health = 60
         },
 
         visuals = {
@@ -120,15 +121,15 @@ PLANET_TYPES = {
         }
     },
 
-    -- Planet 4: Tectonic instability
+    -- Planet 4: Volcanic world
     {
         id = 4,
         name = "Kaitain",
-        desc = "Earthquakes damage structures.",
-        color = COL_RUST,
-        color_dark = COL_DARK_PLUM,
+        desc = "Active volcanoes spew lava and ash.",
+        color = COL_CRIMSON,
+        color_dark = COL_RUST,
         difficulty = 3,
-        prestige_reward = 3,
+        prestige_reward = 5,
 
         victory = {
             type = "waves",
@@ -143,11 +144,12 @@ PLANET_TYPES = {
             tectonics = true
         },
 
-        hazards = {"earthquakes"},
+        hazards = {"volcanoes"},
         hazard_config = {
-            quake_frequency = 0.01,
-            quake_damage = 20,
-            quake_harvester_stun = 120  -- 2 seconds stun
+            eruption_frequency = 0.008,
+            lava_damage = 30,
+            eruption_duration = 300,  -- 5 seconds of danger
+            ash_slowdown = 0.6        -- 40% speed reduction
         },
 
         -- Requires building: Seismic Stabilizers
@@ -155,10 +157,12 @@ PLANET_TYPES = {
 
         visuals = {
             seed = 45678,
-            palette = {COL_DARK_PLUM, COL_RUST, COL_BROWN, COL_CRIMSON},
+            palette = {COL_DARK_PLUM, COL_RUST, COL_CRIMSON, COL_ORANGE, COL_YELLOW},
             noise_scale = 0.05,
             octaves = 4,
-            has_clouds = false
+            has_clouds = true,
+            cloud_color = COL_DARK_GRAY,
+            cloud_speed = 0.4
         }
     },
 
@@ -170,7 +174,7 @@ PLANET_TYPES = {
         color = COL_DARK_GRAY,
         color_dark = COL_BLACK,
         difficulty = 3,
-        prestige_reward = 3,
+        prestige_reward = 5,
 
         victory = {
             type = "time",
@@ -212,7 +216,7 @@ PLANET_TYPES = {
         color = COL_LIME,
         color_dark = COL_SEA_GREEN,
         difficulty = 4,
-        prestige_reward = 4,
+        prestige_reward = 6,
 
         victory = {
             type = "waves",
@@ -255,7 +259,7 @@ PLANET_TYPES = {
         color = COL_CRIMSON,
         color_dark = COL_DARK_PURPLE,
         difficulty = 5,
-        prestige_reward = 6,
+        prestige_reward = 8,
 
         victory = {
             type = "waves",
@@ -301,7 +305,7 @@ PLANET_TYPES = {
         color = COL_YELLOW,
         color_dark = COL_BURNT_ORANGE,
         difficulty = 4,
-        prestige_reward = 4,
+        prestige_reward = 6,
 
         victory = {
             type = "kills",
@@ -335,7 +339,7 @@ PLANET_TYPES = {
         color = COL_LILAC,
         color_dark = COL_PURPLE,
         difficulty = 5,
-        prestige_reward = 5,
+        prestige_reward = 8,
 
         victory = {
             type = "waves",
@@ -374,7 +378,7 @@ PLANET_TYPES = {
         color = COL_WHITE,
         color_dark = COL_LAVENDER,
         difficulty = 6,
-        prestige_reward = 10,
+        prestige_reward = 15,
 
         victory = {
             type = "waves",
@@ -473,6 +477,10 @@ function hazards_update()
     for _, hazard in ipairs(planet_def.hazards) do
         if hazard == "sandstorms" then
             hazards_update_sandstorms(config)
+        elseif hazard == "tropical_storms" then
+            hazards_update_tropical_storms(config)
+        elseif hazard == "volcanoes" then
+            hazards_update_volcanoes(config)
         elseif hazard == "wildlife" then
             hazards_update_wildlife(config)
         elseif hazard == "earthquakes" then
@@ -492,8 +500,42 @@ planet_hazards = {
     quake_timer = 0,
     radiation_timer = 0,
     asteroids = {},
-    wildlife = {}
+    wildlife = {},
+    wildlife_initialized = false,  -- Reset when loading new planet
+    -- Tropical storms
+    tropical_storm_active = false,
+    tropical_storm_timer = 0,
+    lightning_strikes = {},
+    rain_intensity = 0,
+    -- Volcanoes
+    volcano_active = false,
+    volcano_timer = 0,
+    lava_pools = {},
+    ash_cloud_active = false,
+    ash_timer = 0
 }
+
+-- Reset hazards when loading a new planet
+function hazards_reset()
+    planet_hazards.sandstorm_active = false
+    planet_hazards.sandstorm_timer = 0
+    planet_hazards.quake_timer = 0
+    planet_hazards.radiation_timer = 0
+    planet_hazards.asteroids = {}
+    planet_hazards.wildlife = {}
+    planet_hazards.wildlife_initialized = false
+    -- Tropical storms
+    planet_hazards.tropical_storm_active = false
+    planet_hazards.tropical_storm_timer = 0
+    planet_hazards.lightning_strikes = {}
+    planet_hazards.rain_intensity = 0
+    -- Volcanoes
+    planet_hazards.volcano_active = false
+    planet_hazards.volcano_timer = 0
+    planet_hazards.lava_pools = {}
+    planet_hazards.ash_cloud_active = false
+    planet_hazards.ash_timer = 0
+end
 
 function hazards_update_sandstorms(config)
     if planet_hazards.sandstorm_active then
@@ -512,64 +554,351 @@ function hazards_update_sandstorms(config)
     end
 end
 
-function hazards_update_wildlife(config)
-    -- Spawn wildlife that attacks harvesters
-    if rnd(1) < (config.wildlife_spawn_rate or 0.01) then
-        -- Reduce spawn if fence built
-        if planet.wildlife_reduction and rnd(1) < planet.wildlife_reduction then
-            return
-        end
+-- Tropical storms with lightning strikes and flooding
+function hazards_update_tropical_storms(config)
+    if planet_hazards.tropical_storm_active then
+        planet_hazards.tropical_storm_timer -= 1
+        planet_hazards.rain_intensity = min(1, planet_hazards.rain_intensity + 0.02)
 
-        local w = {
-            angle = ANGLE_MIN + rnd(ANGLE_MAX - ANGLE_MIN),
-            health = config.wildlife_health or 50,
-            damage = config.wildlife_damage or 10,
-            speed = 0.001,
-            target = nil
-        }
-        w.x, w.y = planet_angle_to_screen(w.angle, 15)
-        add(planet_hazards.wildlife, w)
-    end
+        -- Random lightning strikes during storm
+        if rnd(1) < 0.03 then
+            local strike_x = PLANET_CENTER_X + (rnd(1) - 0.5) * PLANET_RADIUS * 1.4
+            local strike_y = HORIZON_Y + 20 + rnd(80)
 
-    -- Update wildlife
-    for i = #planet_hazards.wildlife, 1, -1 do
-        local w = planet_hazards.wildlife[i]
+            add(planet_hazards.lightning_strikes, {
+                x = strike_x,
+                y = strike_y,
+                timer = 15,  -- Flash duration
+                damage = config.storm_damage or 5
+            })
 
-        -- Find nearest harvester
-        local nearest_h = nil
-        local nearest_dist = 999
-
-        for h in all(harvesters.list) do
-            local dist = abs(h.angle - w.angle)
-            if dist < nearest_dist then
-                nearest_dist = dist
-                nearest_h = h
+            -- Deal damage to units near lightning strike
+            local damage = config.storm_damage or 5
+            for h in all(harvesters.list) do
+                local dx = h.x - strike_x
+                local dy = h.y - strike_y
+                if sqrt(dx * dx + dy * dy) < 25 then
+                    h.health -= damage
+                    notifications_spawn_float(h.x, h.y - 15, "-" .. damage, COL_SKY)
+                end
             end
-        end
-
-        if nearest_h and nearest_dist < 0.3 then
-            -- Move toward harvester
-            if nearest_h.angle > w.angle then
-                w.angle += w.speed
-            else
-                w.angle -= w.speed
-            end
-
-            -- Attack if close
-            if nearest_dist < 0.05 then
-                if game.tick % 60 == 0 then
-                    nearest_h.health -= w.damage
-                    notifications_spawn_float(nearest_h.x, nearest_h.y - 15, "-" .. w.damage, COL_RED)
+            for s in all(military.soldiers) do
+                local dx = s.x - strike_x
+                local dy = s.y - strike_y
+                if sqrt(dx * dx + dy * dy) < 25 then
+                    s.health -= damage
+                    notifications_spawn_float(s.x, s.y - 15, "-" .. damage, COL_SKY)
                 end
             end
         end
 
-        w.x, w.y = planet_angle_to_screen(w.angle, 15)
+        -- Update lightning strikes
+        for i = #planet_hazards.lightning_strikes, 1, -1 do
+            local strike = planet_hazards.lightning_strikes[i]
+            strike.timer -= 1
+            if strike.timer <= 0 then
+                deli(planet_hazards.lightning_strikes, i)
+            end
+        end
+
+        -- Storm ends
+        if planet_hazards.tropical_storm_timer <= 0 then
+            planet_hazards.tropical_storm_active = false
+            planet_hazards.rain_intensity = 0
+            planet_hazards.lightning_strikes = {}
+            notifications_spawn_alert("Storm cleared", COL_SKY)
+        end
+    else
+        planet_hazards.rain_intensity = max(0, planet_hazards.rain_intensity - 0.01)
+
+        -- Chance to spawn tropical storm
+        if rnd(1) < (config.storm_frequency or 0.025) then
+            planet_hazards.tropical_storm_active = true
+            planet_hazards.tropical_storm_timer = config.storm_duration or 480
+            notifications_spawn_alert("TROPICAL STORM!", COL_TEAL)
+        end
+    end
+end
+
+-- Volcanic eruptions with lava pools and ash clouds
+function hazards_update_volcanoes(config)
+    -- Volcanic eruption event
+    if planet_hazards.volcano_active then
+        planet_hazards.volcano_timer -= 1
+
+        -- Spawn lava pools during eruption
+        if game.tick % 30 == 0 and #planet_hazards.lava_pools < 8 then
+            local pool_x = PLANET_CENTER_X + (rnd(1) - 0.5) * PLANET_RADIUS * 1.2
+            local pool_y = HORIZON_Y + 30 + rnd(70)
+
+            if planet_is_on_surface(pool_x, pool_y) then
+                add(planet_hazards.lava_pools, {
+                    x = pool_x,
+                    y = pool_y,
+                    radius = 10 + rnd(10),
+                    timer = 180 + rnd(120),  -- 3-5 seconds
+                    damage = config.lava_damage or 30
+                })
+
+                particles_spawn_burst(pool_x, pool_y, {
+                    count = 8,
+                    color = COL_ORANGE,
+                    speed_max = 2,
+                    life = 30,
+                    gravity = 0.1
+                })
+            end
+        end
+
+        -- Ash cloud slows everything
+        if not planet_hazards.ash_cloud_active and planet_hazards.volcano_timer < (config.eruption_duration or 300) * 0.7 then
+            planet_hazards.ash_cloud_active = true
+            planet_hazards.ash_timer = 300
+            notifications_spawn_alert("ASH CLOUD!", COL_DARK_GRAY)
+        end
+
+        -- Eruption ends
+        if planet_hazards.volcano_timer <= 0 then
+            planet_hazards.volcano_active = false
+            notifications_spawn_alert("Eruption subsiding", COL_ORANGE)
+        end
+    else
+        -- Chance to trigger eruption
+        if rnd(1) < (config.eruption_frequency or 0.008) then
+            planet_hazards.volcano_active = true
+            planet_hazards.volcano_timer = config.eruption_duration or 300
+            notifications_spawn_alert("VOLCANIC ERUPTION!", COL_RED)
+            game.screen_shake = 25
+        end
+    end
+
+    -- Update lava pools
+    for i = #planet_hazards.lava_pools, 1, -1 do
+        local pool = planet_hazards.lava_pools[i]
+        pool.timer -= 1
+
+        -- Damage units in lava
+        if game.tick % 15 == 0 then
+            local damage = pool.damage
+            for h in all(harvesters.list) do
+                local dx = h.x - pool.x
+                local dy = h.y - pool.y
+                if sqrt(dx * dx + dy * dy) < pool.radius then
+                    h.health -= damage
+                    notifications_spawn_float(h.x, h.y - 15, "-" .. damage, COL_ORANGE)
+                end
+            end
+            for s in all(military.soldiers) do
+                local dx = s.x - pool.x
+                local dy = s.y - pool.y
+                if sqrt(dx * dx + dy * dy) < pool.radius then
+                    s.health -= damage
+                    notifications_spawn_float(s.x, s.y - 15, "-" .. damage, COL_ORANGE)
+                end
+            end
+            -- Enemies also take lava damage
+            for e in all(enemies.list) do
+                local dx = e.x - pool.x
+                local dy = e.y - pool.y
+                if sqrt(dx * dx + dy * dy) < pool.radius then
+                    e.health -= damage
+                end
+            end
+        end
+
+        -- Pool cools down
+        if pool.timer <= 0 then
+            deli(planet_hazards.lava_pools, i)
+        end
+    end
+
+    -- Ash cloud timer
+    if planet_hazards.ash_cloud_active then
+        planet_hazards.ash_timer -= 1
+        if planet_hazards.ash_timer <= 0 then
+            planet_hazards.ash_cloud_active = false
+        end
+    end
+end
+
+-- Initialize wildlife population for planet (called once when planet loads)
+function hazards_init_wildlife(config)
+    planet_hazards.wildlife = {}
+    planet_hazards.wildlife_initialized = true
+
+    -- Spawn initial population (limited, doesn't respawn)
+    local population = config.wildlife_population or 8
+    local health = config.wildlife_health or 50
+
+    for i = 1, population do
+        -- Spawn at random position on planet surface using screen coordinates
+        local w = hazards_spawn_wildlife_at_random(config)
+        if w then
+            add(planet_hazards.wildlife, w)
+        end
+    end
+
+    if #planet_hazards.wildlife > 0 then
+        notifications_spawn_alert("WARNING: " .. #planet_hazards.wildlife .. " hostile creatures detected!", COL_RED)
+    end
+end
+
+-- Spawn a single wildlife creature at a random valid position on planet
+function hazards_spawn_wildlife_at_random(config)
+    local health = config.wildlife_health or 50
+
+    -- Try to find a valid position on the planet surface
+    for attempt = 1, 10 do
+        -- Random screen position within planet bounds
+        local x = PLANET_CENTER_X + (rnd(1) - 0.5) * PLANET_RADIUS * 1.6
+        local y = HORIZON_Y + 20 + rnd(80)  -- Stay in visible planet area
+
+        -- Check if position is on planet surface
+        if planet_is_on_surface(x, y) then
+            return {
+                x = x,
+                y = y,
+                vx = 0,  -- Velocity for smooth movement
+                vy = 0,
+                health = health,
+                max_health = health,
+                damage = config.wildlife_damage or 10,
+                speed = 0.3 + rnd(0.2),  -- Pixels per frame
+                state = "roaming",  -- "roaming", "chasing", "attacking"
+                target = nil,
+                roam_timer = flr(rnd(120)) + 60,  -- Time until direction change
+                roam_dir_x = rnd(1) - 0.5,
+                roam_dir_y = rnd(1) - 0.5,
+                attack_cooldown = 0
+            }
+        end
+    end
+    return nil
+end
+
+function hazards_update_wildlife(config)
+    -- Initialize wildlife population once per planet
+    if not planet_hazards.wildlife_initialized then
+        hazards_init_wildlife(config)
+    end
+
+    -- Update each wildlife creature
+    for i = #planet_hazards.wildlife, 1, -1 do
+        local w = planet_hazards.wildlife[i]
+
+        -- Decrease attack cooldown
+        if w.attack_cooldown > 0 then
+            w.attack_cooldown -= 1
+        end
+
+        -- Find nearest target (harvester or soldier)
+        local nearest_target = nil
+        local nearest_dist = 150  -- Detection range in pixels
+
+        -- Check harvesters
+        for h in all(harvesters.list) do
+            local dx = h.x - w.x
+            local dy = h.y - w.y
+            local dist = sqrt(dx * dx + dy * dy)
+            if dist < nearest_dist then
+                nearest_dist = dist
+                nearest_target = {unit = h, type = "harvester"}
+            end
+        end
+
+        -- Check soldiers (wildlife will fight back!)
+        for s in all(military.soldiers) do
+            local dx = s.x - w.x
+            local dy = s.y - w.y
+            local dist = sqrt(dx * dx + dy * dy)
+            if dist < nearest_dist then
+                nearest_dist = dist
+                nearest_target = {unit = s, type = "soldier"}
+            end
+        end
+
+        -- Behavior based on state
+        if nearest_target and nearest_dist < 150 then
+            -- Chase target
+            w.state = "chasing"
+            w.target = nearest_target
+
+            local dx = nearest_target.unit.x - w.x
+            local dy = nearest_target.unit.y - w.y
+            local dist = sqrt(dx * dx + dy * dy)
+
+            if dist > 15 then
+                -- Move toward target
+                w.vx = (dx / dist) * w.speed
+                w.vy = (dy / dist) * w.speed
+            else
+                -- In attack range
+                w.state = "attacking"
+                w.vx = 0
+                w.vy = 0
+
+                if w.attack_cooldown <= 0 then
+                    -- Attack!
+                    if nearest_target.type == "harvester" then
+                        nearest_target.unit.health -= w.damage
+                        notifications_spawn_float(nearest_target.unit.x, nearest_target.unit.y - 15, "-" .. w.damage, COL_RED)
+                    elseif nearest_target.type == "soldier" then
+                        nearest_target.unit.health -= w.damage
+                        notifications_spawn_float(nearest_target.unit.x, nearest_target.unit.y - 15, "-" .. w.damage, COL_RED)
+                    end
+                    w.attack_cooldown = 60  -- 1 second between attacks
+                end
+            end
+        else
+            -- Roam freely
+            w.state = "roaming"
+            w.target = nil
+
+            -- Change direction periodically
+            w.roam_timer -= 1
+            if w.roam_timer <= 0 then
+                w.roam_timer = flr(rnd(180)) + 60
+                w.roam_dir_x = rnd(1) - 0.5
+                w.roam_dir_y = rnd(1) - 0.5
+                -- Normalize
+                local len = sqrt(w.roam_dir_x * w.roam_dir_x + w.roam_dir_y * w.roam_dir_y)
+                if len > 0 then
+                    w.roam_dir_x /= len
+                    w.roam_dir_y /= len
+                end
+            end
+
+            w.vx = w.roam_dir_x * w.speed * 0.5
+            w.vy = w.roam_dir_y * w.speed * 0.5
+        end
+
+        -- Apply velocity
+        local new_x = w.x + w.vx
+        local new_y = w.y + w.vy
+
+        -- Keep on planet surface
+        if planet_is_on_surface(new_x, new_y) then
+            w.x = new_x
+            w.y = new_y
+        else
+            -- Bounce off edge - reverse direction
+            w.roam_dir_x = -w.roam_dir_x
+            w.roam_dir_y = -w.roam_dir_y
+            w.vx = -w.vx
+            w.vy = -w.vy
+        end
 
         -- Remove if killed
         if w.health <= 0 then
             deli(planet_hazards.wildlife, i)
-            particles_spawn_explosion(w.x, w.y, {count = 5, colors = {COL_RED}, size = 10, life = 15})
+            particles_spawn_explosion(w.x, w.y, {
+                count = 10,
+                colors = {COL_PURPLE, COL_RED, COL_DARK_PURPLE},
+                size = 20,
+                life = 25
+            })
+            resources.credits += 15
+            notifications_spawn_float(w.x, w.y - 20, "+$15", COL_GREEN)
         end
     end
 end
@@ -712,12 +1041,157 @@ function hazards_draw()
         end
     end
 
-    -- Wildlife
+    -- Tropical storm effects - thick storm clouds on planet surface, NO RAIN
+    if planet_hazards.tropical_storm_active or planet_hazards.rain_intensity > 0 then
+        -- Thick dark storm clouds on planet surface (instead of rain)
+        local cloud_intensity = planet_hazards.rain_intensity
+        local cloud_count = flr(60 * cloud_intensity)
+
+        for i = 1, cloud_count do
+            -- Swirling cloud pattern on planet surface
+            local base_x = PLANET_CENTER_X + sin(game.tick * 0.01 + i * 0.3) * PLANET_RADIUS * 0.6
+            local base_y = HORIZON_Y + 20 + (i * 17) % 80
+
+            if planet_is_on_surface(base_x, base_y) then
+                -- Draw cloud puff (dark gray clusters)
+                local cloud_col = (i + flr(game.tick * 0.1)) % 3 == 0 and COL_DARK_GRAY or COL_DARK_BLUE
+                circfill(base_x, base_y, 3 + (i % 3), cloud_col)
+                -- Secondary puffs for thickness
+                circfill(base_x + 4, base_y - 2, 2, cloud_col)
+                circfill(base_x - 3, base_y + 1, 2, cloud_col)
+            end
+        end
+
+        -- Storm swirl effect during active storm
+        if planet_hazards.tropical_storm_active then
+            -- Dense cloud cover with movement
+            for i = 1, 40 do
+                local angle = game.tick * 0.005 + i * 0.15
+                local dist = 30 + (i * 7) % 100
+                local x = PLANET_CENTER_X + cos(angle) * dist
+                local y = HORIZON_Y + 40 + sin(angle) * dist * 0.4
+
+                if planet_is_on_surface(x, y) then
+                    local col = i % 2 == 0 and COL_DARK_GRAY or COL_DARK_PLUM
+                    circfill(x, y, 2 + (i % 2), col)
+                end
+            end
+        end
+    end
+
+    -- Lightning strikes - short bolts just above planet surface
+    for strike in all(planet_hazards.lightning_strikes) do
+        if strike.timer > 10 then
+            -- Bright flash
+            local x, y = strike.x, strike.y
+            -- Very short bolt from just above strike point
+            local bolt_start_y = max(HORIZON_Y + 10, y - 25)
+            local bolt_x = x + (rnd(1) - 0.5) * 6
+            local bolt_y = bolt_start_y
+            for seg = 1, 2 do  -- Just 2 segments for short bolt
+                local next_y = bolt_y + (y - bolt_start_y) / 2
+                local next_x = bolt_x + (rnd(1) - 0.5) * 5
+                if seg == 2 then next_x = x end
+                line(bolt_x, bolt_y, next_x, next_y, COL_WHITE)
+                line(bolt_x + 1, bolt_y, next_x + 1, next_y, COL_SKY)
+                bolt_x = next_x
+                bolt_y = next_y
+            end
+            -- Impact glow
+            circfill(x, y, 5, COL_WHITE)
+            circ(x, y, 8, COL_SKY)
+        elseif strike.timer > 0 then
+            -- Fading glow
+            circfill(strike.x, strike.y, 3, COL_SKY)
+        end
+    end
+
+    -- Volcanic effects
+    if planet_hazards.volcano_active then
+        -- Ember particles rising from edges
+        for i = 1, 15 do
+            local x = PLANET_CENTER_X + sin(game.tick * 0.01 + i * 0.5) * PLANET_RADIUS * 0.8
+            local y = HORIZON_Y + 80 - (game.tick * 0.5 + i * 20) % 60
+            local col = (i + game.tick) % 3 == 0 and COL_YELLOW or COL_ORANGE
+            pset(x, y, col)
+        end
+    end
+
+    -- Lava pools
+    for pool in all(planet_hazards.lava_pools) do
+        local x, y = pool.x, pool.y
+        local r = pool.radius
+        local pulse = sin(game.tick * 0.1) * 2
+
+        -- Outer glow (dark red)
+        circfill(x, y, r + 3, COL_CRIMSON)
+        -- Main lava pool (orange/yellow)
+        circfill(x, y, r + pulse, COL_ORANGE)
+        -- Hot center
+        circfill(x, y, r * 0.5 + pulse * 0.5, COL_YELLOW)
+        -- Surface bubbles
+        if game.tick % 20 < 10 then
+            local bx = x + sin(game.tick * 0.2) * r * 0.3
+            local by = y + cos(game.tick * 0.15) * r * 0.3
+            circfill(bx, by, 2, COL_WHITE)
+        end
+    end
+
+    -- Ash cloud overlay
+    if planet_hazards.ash_cloud_active then
+        -- Gray ash particles drifting
+        for i = 1, 30 do
+            local x = (game.tick * 0.5 + i * 41) % SW
+            local y = (game.tick * 0.2 + i * 23) % (SH - 50) + 20
+            local col = i % 2 == 0 and COL_DARK_GRAY or COL_GRAY
+            pset(x, y, col)
+        end
+    end
+
+    -- Wildlife - draw as spider-like creatures
     for w in all(planet_hazards.wildlife) do
-        -- Simple creature shape
-        circfill(w.x, w.y, 4, COL_RUST)
-        circfill(w.x - 3, w.y - 2, 2, COL_RUST)
-        pset(w.x - 4, w.y - 3, COL_RED)  -- Eye
+        local x, y = w.x, w.y
+
+        -- Animation based on movement
+        local anim = sin(game.tick * 0.15) * 2
+        if w.state == "chasing" or w.state == "attacking" then
+            anim = sin(game.tick * 0.25) * 3  -- Faster animation when aggressive
+        end
+
+        -- Body (oval shape) - red tint when attacking
+        local body_col = w.state == "attacking" and COL_DARK_PLUM or COL_DARK_PURPLE
+        circfill(x, y, 5, body_col)
+        circfill(x, y - 2, 3, body_col)
+
+        -- Legs (4 on each side, animated)
+        local leg_col = w.state == "attacking" and COL_MAGENTA or COL_PURPLE
+        for i = -1, 1, 2 do  -- Left and right sides
+            local leg_x = x + i * 4
+            -- Front legs
+            line(x + i * 3, y - 1, leg_x + i * 3, y - 4 + anim, leg_col)
+            line(leg_x + i * 3, y - 4 + anim, leg_x + i * 5, y - 2, leg_col)
+            -- Back legs
+            line(x + i * 3, y + 2, leg_x + i * 3, y + 5 - anim, leg_col)
+            line(leg_x + i * 3, y + 5 - anim, leg_x + i * 5, y + 3, leg_col)
+        end
+
+        -- Eyes (menacing red, brighter when attacking)
+        local eye_col = w.state == "attacking" and COL_YELLOW or COL_RED
+        pset(x - 2, y - 3, eye_col)
+        pset(x + 2, y - 3, eye_col)
+
+        -- Mandibles
+        line(x - 1, y - 5, x - 3, y - 7, COL_RUST)
+        line(x + 1, y - 5, x + 3, y - 7, COL_RUST)
+
+        -- Always show health bar
+        if w.max_health then
+            local fill = w.health / (w.max_health or 50)
+            local bar_w = 12
+            rectfill(x - bar_w / 2, y - 12, x + bar_w / 2, y - 10, COL_BLACK)
+            local col = fill > 0.5 and COL_GREEN or (fill > 0.25 and COL_YELLOW or COL_RED)
+            rectfill(x - bar_w / 2, y - 12, x - bar_w / 2 + bar_w * fill, y - 10, col)
+        end
     end
 
     -- Asteroid warnings
@@ -740,18 +1214,46 @@ function hazards_draw()
     end
 end
 
--- Get harvest multiplier (reduced during sandstorm)
+-- Get harvest multiplier (reduced during hazards)
 function hazards_get_harvest_mult()
+    local mult = 1.0
+
     if planet_hazards.sandstorm_active then
-        return 0.3
+        mult *= 0.3
     end
-    return 1.0
+
+    if planet_hazards.tropical_storm_active then
+        mult *= 0.5  -- Hard to harvest in rain
+    end
+
+    if planet_hazards.ash_cloud_active then
+        mult *= 0.6  -- Ash reduces visibility
+    end
+
+    return mult
 end
 
--- Get movement multiplier (reduced during sandstorm)
+-- Get movement multiplier (reduced during hazards)
 function hazards_get_movement_mult()
+    local mult = 1.0
+
     if planet_hazards.sandstorm_active then
-        return 0.5
+        mult *= 0.5
     end
-    return 1.0
+
+    if planet_hazards.tropical_storm_active then
+        mult *= 0.7  -- Slippery terrain
+    end
+
+    if planet_hazards.ash_cloud_active then
+        -- Use config ash_slowdown if available
+        local planet_def = campaign_get_current_planet()
+        local slowdown = 0.6
+        if planet_def and planet_def.hazard_config and planet_def.hazard_config.ash_slowdown then
+            slowdown = planet_def.hazard_config.ash_slowdown
+        end
+        mult *= slowdown
+    end
+
+    return mult
 end
